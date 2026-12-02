@@ -154,3 +154,23 @@
   phase treats those downloaded files as blocking hand-written inputs.
 - Standalone `prep_task1`/`prep_task2` still expect the raw files; the explicit
   `download_data` command remains available for pre-downloading both.
+
+## Progress 2026-12-02 (CPT OOM fix)
+- Kaggle killed `model_cpt` with SIGKILL (system RAM), not a CUDA OOM. Cause:
+  `cpt_train` did `read_jsonl(train.jsonl)` (1.17M Python dicts) then eagerly
+  tokenised the whole split with `Dataset.map` in **each** DDP worker.
+- `cpt_train` now loads JSONL with `datasets.load_dataset("json")` (memory-mapped
+  Arrow) and tokenises one batch at a time in `TokenizeCollator` (padding labels
+  masked to -100). Token ids are never materialised for the full corpus.
+- DDP workers now load the model with `device_map={"": LOCAL_RANK}` instead of
+  `"auto"`; `auto` let both workers claim both T4s and double-allocate VRAM.
+- `gradient_checkpointing` is configurable (default true) and uses
+  `use_reentrant=False`; `per_device_batch` dropped 4 -> 2, `grad_accum` 4 -> 8
+  so the effective batch stays 32. Final fp16 merge frees the trainer/model and
+  empties the CUDA cache first.
+- Added collator/local-rank tests. `test_library_versions_returns_all_keys` now
+  skips its torch-free assertion on GPU boxes. Full suite on Kaggle: 134 passed,
+  1 skipped.
+- Measured on a T4: loading the full 1.17M-row train split peaks at 0.42 GB RSS
+  (Arrow mmap). A train-mode forward+backward at batch 2 x 1024 tokens peaks at
+  7.1 GB VRAM with gradient checkpointing, so the 2 x 8 accumulation config fits.

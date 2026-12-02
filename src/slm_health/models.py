@@ -62,7 +62,7 @@ def merge_adapter_to_fp16(base_model: str, adapter_dir: str, out_dir: str,
 
 def load_model(name: str, load_in_4bit: bool = True, compute: str = "fp16",
                quant_type: str = "nf4", double_quant: bool = True,
-               device_map: str | None = "auto", **kwargs: Any):
+               device_map: str | dict | None = "auto", **kwargs: Any):
     from transformers import AutoModelForCausalLM
 
     quant = quantization_config(load_in_4bit, quant_type, double_quant, compute)

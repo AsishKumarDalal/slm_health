@@ -16,9 +16,10 @@ training:
   scheduler: cosine
   warmup_ratio: 0.03
   epochs: 1
-  per_device_batch: 4
-  grad_accum: 4
+  per_device_batch: 2   # T4-safe; effective batch stays 2x8x2 = 32
+  grad_accum: 8
   max_length: 1024
+  gradient_checkpointing: true
   seed: 42
   max_hours: 11.0
   push_every_hours: 1

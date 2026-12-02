@@ -5,7 +5,7 @@ import pytest
 
 from src.cpt_eval import perplexity
 from src.cpt_pipeline import build_phases
-from src.cpt_train import cpt_log_payload
+from src.cpt_train import TokenizeCollator, cpt_log_payload, local_rank
 from src.slm_health.training import (
     adjusted_grad_accum, effective_batch, latest_checkpoint, library_versions,
     should_stop,
@@ -38,7 +38,39 @@ def test_library_versions_returns_all_keys():
     versions = library_versions()
     assert set(versions) == {"torch", "transformers", "peft", "trl", "datasets",
                              "bitsandbytes"}
+    if versions["torch"] is not None:
+        pytest.skip("GPU box has torch; this assertion is for the CPU dev box")
     assert versions["torch"] is None  # dev box deliberately has no torch
+
+
+class _FakeTokenizer:
+    """Mimics a fast tokenizer with right padding, no torch needed."""
+
+    def __call__(self, texts, truncation=True, max_length=None, padding=True,
+                 return_tensors=None):
+        seqs = [[1, 2, 3] if "long" in text else [7] for text in texts]
+        if max_length is not None:
+            seqs = [seq[:max_length] for seq in seqs]
+        width = max(len(seq) for seq in seqs)
+        return {
+            "input_ids": [seq + [0] * (width - len(seq)) for seq in seqs],
+            "attention_mask": [[1] * len(seq) + [0] * (width - len(seq))
+                               for seq in seqs],
+        }
+
+
+def test_tokenize_collator_masks_padding_labels():
+    collator = TokenizeCollator(_FakeTokenizer(), max_length=8)
+    batch = collator([{"text": "long doc"}, {"text": "short"}])
+    assert batch["input_ids"] == [[1, 2, 3], [7, 0, 0]]
+    assert batch["labels"] == [[1, 2, 3], [7, -100, -100]]
+
+
+def test_local_rank_defaults_to_zero(monkeypatch):
+    monkeypatch.delenv("LOCAL_RANK", raising=False)
+    assert local_rank() == 0
+    monkeypatch.setenv("LOCAL_RANK", "1")
+    assert local_rank() == 1
 
 
 def test_cpt_log_payload():
@@ -83,7 +115,7 @@ def test_data_cpt_downloads_pubmed_when_missing(tmp_path, monkeypatch):
         return {}
 
     def fake_build(**kwargs):
-        calls.append(("build", kwargs["raw_dir"]))
+        calls.append(("build", kwargs["raw_dir"], kwargs["max_shards"]))
 
     monkeypatch.setattr(dd, "download_pubmed", fake_download)
     monkeypatch.setattr(cp, "build", fake_build)
@@ -91,7 +123,7 @@ def test_data_cpt_downloads_pubmed_when_missing(tmp_path, monkeypatch):
     phases = build_phases(cfg, "configs/cpt.yaml", no_hf=True, api=None)
     phases[0].run()
     assert calls[0] == ("download", raw.parent, raw)
-    assert calls[1] == ("build", str(raw))
+    assert calls[1] == ("build", str(raw), 6)
 
 
 def test_data_cpt_skips_download_when_shards_exist(tmp_path, monkeypatch):

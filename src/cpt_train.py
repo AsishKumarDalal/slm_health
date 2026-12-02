@@ -14,12 +14,14 @@ per eval, test ONLY in src.cpt_eval (never used for model selection).
 from __future__ import annotations
 
 import argparse
+import gc
 import math
+import os
 import time
 from pathlib import Path
 
 from src.slm_health.data_utils import (
-    load_yaml, read_jsonl, safe_num_workers, write_json,
+    load_yaml, safe_num_workers, write_json,
 )
 from src.slm_health.distributed import run_on_all_gpus, visible_gpu_count
 from src.slm_health.models import load_model, load_tokenizer, merge_adapter_to_fp16
@@ -78,21 +80,57 @@ def loss_curve(points: list[dict]):
 # --------------------------------------------------------------------------- #
 # GPU training
 # --------------------------------------------------------------------------- #
-def _tokenize(rows: list[dict], tok, max_length: int):
-    from datasets import Dataset
+def local_rank() -> int:
+    """DDP rank on this node (0 when running single-process)."""
+    return int(os.environ.get("LOCAL_RANK", 0))
 
-    ds = Dataset.from_list(rows)
-    return ds.map(
-        lambda ex: tok(ex["text"], truncation=True, max_length=max_length),
-        batched=True,
-        remove_columns=ds.column_names,
-    )
+
+def load_cpt_dataset(path: str | Path):
+    """Memory-mapped Arrow dataset from a JSONL split.
+
+    ``read_jsonl`` + ``Dataset.from_list`` held ~1.2M Python dicts in RAM per
+    DDP worker, and eager tokenisation added a multi-GB token-id table. On a
+    31 GB Kaggle box that was killed by the OOM reaper. ``load_dataset`` maps
+    the text from disk, and ``TokenizeCollator`` tokenises one batch at a time.
+    """
+    from datasets import load_dataset
+
+    return load_dataset("json", data_files=str(path), split="train")
+
+
+class TokenizeCollator:
+    """Tokenise raw ``text`` rows on the fly and mask padding labels.
+
+    Keeps token ids out of the dataset (and out of RAM); the tokenizer runs on
+    one batch of ``per_device_batch`` documents at a time.
+    """
+
+    def __init__(self, tokenizer, max_length: int = 1024):
+        self.tokenizer = tokenizer
+        self.max_length = int(max_length)
+
+    def __call__(self, features: list[dict]) -> dict:
+        texts = [str(row.get("text") or "") for row in features]
+        batch = self.tokenizer(
+            texts, truncation=True, max_length=self.max_length,
+            padding=True, return_tensors="pt",
+        )
+        input_ids = batch["input_ids"]
+        mask = batch["attention_mask"]
+        if hasattr(input_ids, "clone"):  # torch tensors (GPU path)
+            labels = input_ids.clone()
+            labels[mask == 0] = -100
+        else:  # plain lists (unit tests / slow tokenizers)
+            labels = [[-100 if m == 0 else t for t, m in zip(ids, row_mask)]
+                      for ids, row_mask in zip(input_ids, mask)]
+        batch["labels"] = labels
+        return batch
 
 
 def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     import torch
     from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
-    from transformers import DataCollatorForLanguageModeling, Trainer, TrainingArguments
+    from transformers import Trainer, TrainingArguments
 
     tcfg = cfg["training"]
     lcfg = cfg.get("lora", {})
@@ -108,20 +146,24 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     runs_dir.mkdir(parents=True, exist_ok=True)
 
     tok = load_tokenizer(base_name)
-    train_rows = read_jsonl(cfg["data"]["train"])
-    val_rows = read_jsonl(cfg["data"]["val"])
-    assert train_rows and val_rows, "CPT train/val splits are empty — run cpt_prep"
     max_length = int(tcfg.get("max_length", 1024))
-    train_ds = _tokenize(train_rows, tok, max_length)
-    val_ds = _tokenize(val_rows, tok, max_length)
+    train_ds = load_cpt_dataset(cfg["data"]["train"])
+    val_ds = load_cpt_dataset(cfg["data"]["val"])
+    assert len(train_ds) and len(val_ds), "CPT train/val splits are empty — run cpt_prep"
 
     qcfg = cfg.get("quantization", {})
+    # DDP: every worker must own exactly one GPU. ``device_map="auto"`` would
+    # let each worker claim both T4s and double-allocate VRAM.
+    device_map = {"": local_rank()} if torch.cuda.is_available() else None
     model = load_model(
         base_name, load_in_4bit=bool(qcfg.get("load_in_4bit", True)),
         quant_type=str(qcfg.get("quant_type", "nf4")),
         double_quant=bool(qcfg.get("double_quant", True)),
-        compute=str(qcfg.get("compute", "fp16")))
-    model = prepare_model_for_kbit_training(model)
+        compute=str(qcfg.get("compute", "fp16")), device_map=device_map)
+    grad_ckpt = bool(tcfg.get("gradient_checkpointing", True))
+    model = prepare_model_for_kbit_training(
+        model, use_gradient_checkpointing=grad_ckpt)
+    model.config.use_cache = False
     model = get_peft_model(model, LoraConfig(
         r=int(lcfg.get("r", 32)), lora_alpha=int(lcfg.get("alpha", 64)),
         lora_dropout=float(lcfg.get("dropout", 0.05)),
@@ -165,7 +207,7 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         logging_steps=10,
         save_strategy="no",
         fp16=torch.cuda.is_available(),
-        gradient_checkpointing=True,
+        gradient_checkpointing=grad_ckpt,
         optim="paged_adamw_8bit",
         report_to=[],
         remove_unused_columns=False,
@@ -173,6 +215,9 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         ddp_find_unused_parameters=False,
         seed=seed,
     )
+    if grad_ckpt:
+        # Non-reentrant checkpointing is the PEFT/LoRA-safe variant.
+        args_kwargs["gradient_checkpointing_kwargs"] = {"use_reentrant": False}
     try:  # transformers renamed evaluation_strategy -> eval_strategy
         args = TrainingArguments(**args_kwargs, eval_strategy="steps")
     except TypeError:
@@ -180,7 +225,7 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     trainer = Trainer(
         model=model, args=args,
         train_dataset=train_ds, eval_dataset=val_ds,
-        data_collator=DataCollatorForLanguageModeling(tok, mlm=False),
+        data_collator=TokenizeCollator(tok, max_length),
         callbacks=[make_hour_callback(max_hours, push_every, on_push, bar)],
     )
     trainer.train()
@@ -189,6 +234,11 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     hours = (time.monotonic() - start) / 3600.0
     bar.close()
 
+    # Capture everything before the merge frees the trainer/model.
+    is_main = trainer.is_world_process_zero()
+    steps = int(trainer.state.global_step)
+    train_loss = next((h.get("loss") for h in reversed(trainer.state.log_history)
+                       if "loss" in h), None)
     curve_points = [
         {"step": h.get("step", 0), "train": h.get("loss"), "val": h.get("eval_loss")}
         for h in trainer.state.log_history
@@ -196,8 +246,14 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     ]
     adapter_dir = runs_dir / "final_adapter"
     final_dir = "models/slm_med"
-    if trainer.is_world_process_zero():
+    if is_main:
         model.save_pretrained(str(adapter_dir))
+        # Free the 4-bit model, optimizer state and Arrow datasets before the
+        # fp16 merge; otherwise the merge's extra ~3 GB can OOM a 16 GB T4.
+        del trainer, model, on_push, train_ds, val_ds
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
         merge_adapter_to_fp16(base_name, str(adapter_dir), final_dir)
         if api is not None and cfg.get("HF_REPO"):
             push_folder(final_dir, cfg["HF_REPO"])
@@ -205,18 +261,16 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         if fig is not None:
             fig.savefig(runs_dir / "loss_curve.png", dpi=120)
 
-    train_loss = next((h.get("loss") for h in reversed(trainer.state.log_history)
-                       if "loss" in h), None)
     payload = cpt_log_payload(
         status="done", train_loss=train_loss,
         val_loss=final_metrics.get("eval_loss"), hours_trained=hours,
-        steps=int(trainer.state.global_step), n_gpus=n_gpus,
+        steps=steps, n_gpus=n_gpus,
         eff_batch=effective_batch(per_device, int(tcfg.get("grad_accum", 4)), n_gpus),
         peak_vram_gb=peak, pushes=pushes, push_seconds=push_seconds,
         clean_repo=clean_repo, hf_repo=cfg.get("HF_REPO") if api else None,
         final_model_dir=final_dir,
     )
-    if trainer.is_world_process_zero():
+    if is_main:
         write_json("results/cpt_log.json", payload)
     print(f"[cpt] done: {json_dumps(payload)}")
     return payload
