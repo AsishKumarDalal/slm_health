@@ -134,3 +134,9 @@
 - Added an integration test that runs `build_task1_mix.build()` on temp dirs and
   asserts every final training row has `messages` (this is the regression test for
   the C1 flat-row bug). Suite: **129 passing**.
+
+## Progress 2026-12-02 (CPT auto-download)
+- `cpt_pipeline` now downloads the PubMed CPT corpus automatically when
+  `data/raw/pubmed/shard_*.jsonl` is missing; `data_cpt` no longer treats the raw
+  directory as a blocking hand-written input. Standalone `cpt_prep` still requires
+  the shards, and `download_data --with-cpt` remains the explicit pre-download path.

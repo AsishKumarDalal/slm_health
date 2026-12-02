@@ -60,6 +60,7 @@ python -m src.pipeline --config configs/train_qlora.yaml --no-hf --dry-run  # pl
 python -m src.pipeline --config configs/train_qlora.yaml
 
 # optional CPT A/B (first run with the base, then with models/slm_med)
+# auto-downloads PubMed (~3.5 GB) when data/raw/pubmed/ has no shard_*.jsonl
 python -m src.cpt_pipeline --config configs/cpt.yaml
 python -m src.cpt_ablation
 

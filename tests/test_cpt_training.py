@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -62,5 +63,56 @@ def test_build_phases_shape(tmp_path):
     phases = build_phases(cfg, "configs/cpt.yaml", no_hf=True, api=None)
     assert [p.name for p in phases] == ["data_cpt", "model_cpt", "eval_cpt"]
     assert [p.stage for p in phases] == ["data", "model", "eval"]
-    assert phases[0].external_inputs == [tmp_path]
+    assert phases[0].external_inputs == []
     assert phases[-1].outputs[0].name == "cpt_eval.json"
+
+
+def test_data_cpt_downloads_pubmed_when_missing(tmp_path, monkeypatch):
+    import src.cpt_prep as cp
+    import src.download_data as dd
+
+    raw = tmp_path / "raw" / "pubmed"
+    cfg = {"data": {"raw_dir": str(raw), "train": str(tmp_path / "out" / "t.jsonl"),
+                    "val": str(tmp_path / "out" / "v.jsonl"),
+                    "test": str(tmp_path / "out" / "te.jsonl")},
+           "training": {"seed": 42}}
+    calls = []
+
+    def fake_download(raw_root, force=False, loader=None, out_dir=None):
+        calls.append(("download", Path(raw_root), Path(out_dir)))
+        return {}
+
+    def fake_build(**kwargs):
+        calls.append(("build", kwargs["raw_dir"]))
+
+    monkeypatch.setattr(dd, "download_pubmed", fake_download)
+    monkeypatch.setattr(cp, "build", fake_build)
+
+    phases = build_phases(cfg, "configs/cpt.yaml", no_hf=True, api=None)
+    phases[0].run()
+    assert calls[0] == ("download", raw.parent, raw)
+    assert calls[1] == ("build", str(raw))
+
+
+def test_data_cpt_skips_download_when_shards_exist(tmp_path, monkeypatch):
+    import src.cpt_prep as cp
+    import src.download_data as dd
+
+    raw = tmp_path / "raw" / "pubmed"
+    raw.mkdir(parents=True)
+    (raw / "shard_00000.jsonl").write_text("{}\n", encoding="utf-8")
+    cfg = {"data": {"raw_dir": str(raw), "train": str(tmp_path / "out" / "t.jsonl"),
+                    "val": str(tmp_path / "out" / "v.jsonl"),
+                    "test": str(tmp_path / "out" / "te.jsonl")},
+           "training": {"seed": 42}}
+    calls = []
+
+    def fail_download(*args, **kwargs):
+        raise AssertionError("download must be skipped when shards exist")
+
+    monkeypatch.setattr(dd, "download_pubmed", fail_download)
+    monkeypatch.setattr(cp, "build", lambda **kwargs: calls.append("build"))
+
+    phases = build_phases(cfg, "configs/cpt.yaml", no_hf=True, api=None)
+    phases[0].run()
+    assert calls == ["build"]

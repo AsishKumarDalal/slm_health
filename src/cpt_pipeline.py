@@ -2,8 +2,9 @@
 
 Run: python -m src.cpt_pipeline [--data-prep|--model|--eval|--only S|--dry-run|--no-hf]
 
-HF preflight runs BEFORE data prep, so a bad token fails in seconds. Deep work
-stays in cpt_prep / cpt_train / cpt_eval; this file only orchestrates.
+HF preflight runs BEFORE data prep, so a bad token fails in seconds. If the
+PubMed shards are absent, data_cpt downloads them before calling cpt_prep. Deep
+work stays in cpt_prep / cpt_train / cpt_eval; this file only orchestrates.
 """
 
 from __future__ import annotations
@@ -31,6 +32,17 @@ def _paths(cfg: dict) -> dict:
     }
 
 
+def _ensure_pubmed(raw_dir: Path) -> None:
+    """Download the CPT corpus when its shards are absent (one-time, ~3.5 GB)."""
+    if any(raw_dir.glob("shard_*.jsonl")):
+        return
+    from src.download_data import PUBMED, download_pubmed
+
+    print(f"[cpt_pipeline] no PubMed shards in {raw_dir} — downloading from "
+          f"{PUBMED['url']} (this is a ~3.5 GB one-time step)")
+    download_pubmed(raw_dir.parent, out_dir=raw_dir)
+
+
 def build_phases(cfg: dict, cfg_path: str, no_hf: bool, api) -> list[Phase]:
     """Declare the three phases; closures are imports so construction is cheap."""
     p = _paths(cfg)
@@ -39,6 +51,7 @@ def build_phases(cfg: dict, cfg_path: str, no_hf: bool, api) -> list[Phase]:
     def run_data() -> None:
         from src.cpt_prep import build
 
+        _ensure_pubmed(Path(p["raw_dir"]))
         build(raw_dir=p["raw_dir"], out_dir=Path(p["train"]).parent,
               min_chars=int(cfg.get("data", {}).get("min_chars", 200)),
               seed=int(cfg.get("training", {}).get("seed", 42)))
@@ -60,7 +73,6 @@ def build_phases(cfg: dict, cfg_path: str, no_hf: bool, api) -> list[Phase]:
             name="data_cpt", stage="data", run=run_data,
             outputs=[Path(p["train"]), Path(p["val"]), Path(p["test"]),
                      Path(p["stats"])],
-            external_inputs=[Path(p["raw_dir"])],
         ),
         Phase(
             name="model_cpt", stage="model", run=run_model,

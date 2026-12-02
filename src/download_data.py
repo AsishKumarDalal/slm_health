@@ -197,8 +197,14 @@ def download_mtsamples(raw_dir: str | Path, force: bool = False, loader=None) ->
     return payload
 
 
-def download_pubmed(raw_dir: str | Path, force: bool = False, loader=None) -> dict:
-    out = Path(raw_dir) / "pubmed"
+def download_pubmed(raw_dir: str | Path, force: bool = False, loader=None,
+                    out_dir: str | Path | None = None) -> dict:
+    """Download PubMed shards.
+
+    ``out_dir`` overrides the default ``<raw_dir>/pubmed`` target so pipelines
+    with a custom CPT path can download straight into the configured directory.
+    """
+    out = Path(out_dir) if out_dir is not None else Path(raw_dir) / "pubmed"
     shards = sorted(out.glob("shard_*.jsonl"))
 
     if shards and not force:

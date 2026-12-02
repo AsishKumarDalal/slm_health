@@ -90,6 +90,19 @@ def test_download_medal_skips_existing(tmp_path):
     assert payload["rows"] == {"train": 2, "valid": 1, "test": 3}
 
 
+def test_download_pubmed_honours_custom_out_dir(tmp_path):
+    rows = [{"title": "T", "abstract": "A" * 250, "PMID": 1}]
+
+    payload = dd.download_pubmed(
+        tmp_path / "raw", loader=lambda *args, **kwargs: rows,
+        out_dir=tmp_path / "custom",
+    )
+    assert (tmp_path / "custom" / "shard_00000.jsonl").exists()
+    assert (tmp_path / "custom" / "MANIFEST.json").exists()
+    assert not (tmp_path / "raw" / "pubmed").exists()
+    assert payload["rows"] == {"train": 1}
+
+
 def test_main_gates_pubmed_behind_with_cpt(tmp_path, monkeypatch):
     calls: list[str] = []
 
