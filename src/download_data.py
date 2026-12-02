@@ -131,7 +131,7 @@ def _require_datasets():
             "the `datasets` package is required to download data. "
             "Run this on the GPU box: pip install -r requirements.txt"
         ) from exc
-    return datasets
+    return datasets.load_dataset
 
 
 def _export_split(split, path: Path) -> None:
