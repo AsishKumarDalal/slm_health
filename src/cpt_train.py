@@ -85,6 +85,21 @@ def local_rank() -> int:
     return int(os.environ.get("LOCAL_RANK", 0))
 
 
+def warmup_steps_for(n_rows: int, per_device: int, grad_accum: int, n_gpus: int,
+                     epochs: float, ratio: float) -> int:
+    """Translate ``warmup_ratio`` into steps.
+
+    Transformers 5.x removed ``warmup_ratio`` from ``TrainingArguments`` (4.x
+    accepted it), so compute the step count ourselves and pass ``warmup_steps``,
+    which both versions accept.
+    """
+    if ratio <= 0 or n_rows <= 0:
+        return 0
+    per_step = max(1, per_device * grad_accum * max(1, n_gpus))
+    total_steps = max(1, int(math.ceil(math.ceil(n_rows / per_step) * epochs)))
+    return max(1, int(round(total_steps * ratio)))
+
+
 def load_cpt_dataset(path: str | Path):
     """Memory-mapped Arrow dataset from a JSONL split.
 
@@ -195,6 +210,9 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
             push_seconds.append(round(time.monotonic() - t0, 1))
 
     bar = hour_budget_bar(max_hours, desc=f"CPT budget {max_hours:.2f}h")
+    warmup_steps = warmup_steps_for(
+        len(train_ds), per_device, grad_accum, n_gpus,
+        float(tcfg.get("epochs", 1)), float(tcfg.get("warmup_ratio", 0.03)))
     args_kwargs = dict(
         output_dir=str(runs_dir),
         num_train_epochs=float(tcfg.get("epochs", 1)),
@@ -202,7 +220,7 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         gradient_accumulation_steps=grad_accum,
         learning_rate=float(tcfg.get("lr", 1e-4)),
         lr_scheduler_type=tcfg.get("scheduler", "cosine"),
-        warmup_ratio=float(tcfg.get("warmup_ratio", 0.03)),
+        warmup_steps=warmup_steps,
         eval_steps=int(tcfg.get("eval_steps", 200)),
         logging_steps=10,
         save_strategy="no",

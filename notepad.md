@@ -175,6 +175,13 @@
   (Arrow mmap). A train-mode forward+backward at batch 2 x 1024 tokens peaks at
   7.1 GB VRAM with gradient checkpointing, so the 2 x 8 accumulation config fits.
 
+## Progress 2026-12-02 (transformers 5 warmup compat)
+- Kaggle ships transformers 5.x, which removed `warmup_ratio` from
+  `TrainingArguments` (the 4.x keyword). `cpt_train` now computes `warmup_steps`
+  from `warmup_ratio`, dataset size, per-device batch, grad-accum and GPU count;
+  `warmup_steps` is accepted by both 4.x and 5.x. Added `warmup_steps_for()` and
+  a unit test. The live DDP run got past `TrainingArguments` and is training.
+
 ## Progress 2026-12-02 (MeDAL direct archive)
 - `datasets` now rejects the legacy `McGill-NLP/medal` loading script. `download_medal`
   therefore streams the official `data/pretrain_subset.zip` (~2.1 GB), extracts only

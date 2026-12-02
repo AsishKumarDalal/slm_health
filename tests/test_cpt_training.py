@@ -5,7 +5,9 @@ import pytest
 
 from src.cpt_eval import perplexity
 from src.cpt_pipeline import build_phases
-from src.cpt_train import TokenizeCollator, cpt_log_payload, local_rank
+from src.cpt_train import (
+    TokenizeCollator, cpt_log_payload, local_rank, warmup_steps_for,
+)
 from src.slm_health.training import (
     adjusted_grad_accum, effective_batch, latest_checkpoint, library_versions,
     should_stop,
@@ -64,6 +66,13 @@ def test_tokenize_collator_masks_padding_labels():
     batch = collator([{"text": "long doc"}, {"text": "short"}])
     assert batch["input_ids"] == [[1, 2, 3], [7, 0, 0]]
     assert batch["labels"] == [[1, 2, 3], [7, -100, -100]]
+
+
+def test_warmup_steps_from_ratio():
+    # 1.17M rows, 2 GPUs, batch 2 x accum 8 -> ~36.6k steps; 3% ~= 1099.
+    assert warmup_steps_for(1_172_427, 2, 8, 2, 1.0, 0.03) == 1099
+    assert warmup_steps_for(100, 2, 8, 1, 1.0, 0.03) == 1
+    assert warmup_steps_for(100, 2, 8, 1, 1.0, 0.0) == 0
 
 
 def test_local_rank_defaults_to_zero(monkeypatch):
