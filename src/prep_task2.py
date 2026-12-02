@@ -1,0 +1,471 @@
+"""MTSamples -> plain-language Task-2 pairs + C1 Task-1 triples (teacher distillation).
+
+Input : data/raw/mtsamples/mtsamples.csv (HF harishnair04/mtsamples schema)
+Teacher: Qwen/Qwen2.5-7B-Instruct (open weights, named in the report)
+Output: data/processed/task2/{train,valid}.jsonl, train_hi.jsonl
+        data/processed/task1/from_task2.jsonl   (C1 glossary harvest)
+        data/gold_units.jsonl                   (omission metric)
+        data/processed/task2/c1_audit_sample.jsonl
+
+Run: python -m src.prep_task2 --config configs/data_task2.yaml
+     python -m src.prep_task2 --config configs/data_task2.yaml --dry-run   # CPU: counts only
+     python -m src.prep_task2 --config configs/data_task2.yaml --limit 20  # smoke run
+
+GPU required for the teacher. `--dry-run` never loads a model. Every accepted
+row is appended to a .partial file, so a crash resumes instead of restarting.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import random
+import re
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Iterable
+
+from src.slm_health.data_utils import load_yaml, read_jsonl, write_json, write_jsonl
+from src.slm_health.prompts import TEACHER_TASK2_PROMPT, task2_messages
+from src.slm_health.validators import dose_integrity
+
+NOTE_BOILERPLATE = re.compile(
+    r"NOTE:\s*These transcribed medical transcription sample reports.*?(?:\n|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+DOSE_UNIT = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:mg|mcg|µg|ug|g|ml|units?|tabs?|caps?|tablets?)", re.IGNORECASE
+)
+
+
+# --------------------------------------------------------------------------- #
+# pure cleaning / filtering / segmentation
+# --------------------------------------------------------------------------- #
+def clean_transcription(text: str) -> str:
+    text = NOTE_BOILERPLATE.sub(" ", text or "")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def read_mtsamples(path: str | Path) -> tuple[list[dict], Counter]:
+    """Rows as dicts with a stable ``mt_<n>`` id; drop empties + exact duplicates."""
+    import csv
+
+    rows: list[dict] = []
+    dropped: Counter = Counter()
+    seen: set[str] = set()
+    with open(path, "r", encoding="utf-8", newline="") as fh:
+        for i, raw in enumerate(csv.DictReader(fh)):
+            transcription = clean_transcription(raw.get("transcription") or "")
+            if len(transcription) < 40:
+                dropped["empty_transcription"] += 1
+                continue
+            if transcription in seen:
+                dropped["duplicate"] += 1
+                continue
+            seen.add(transcription)
+            idx = raw.get("Unnamed: 0") or i
+            rows.append({
+                "id": f"mt_{idx}",
+                "description": (raw.get("description") or "").strip(),
+                "specialty": (raw.get("medical_specialty") or "").strip(),
+                "sample_name": (raw.get("sample_name") or "").strip(),
+                "transcription": transcription,
+                "keywords": (raw.get("keywords") or "").strip(),
+            })
+    return rows, dropped
+
+
+def is_instruction_bearing(text: str, require_any: Iterable[str],
+                           dose_pattern: str | None = None) -> bool:
+    low = text.lower()
+    if any(k.lower() in low for k in require_any):
+        return True
+    return bool(dose_pattern and re.search(dose_pattern, text, re.IGNORECASE))
+
+
+_BLOCK_SPLIT = re.compile(r"\n\s*\n|(?=^\s*(?:[A-Z][A-Z /&]{2,}|[0-9]+[.)])\s*[:\-])",
+                          re.MULTILINE)
+_SENT_SPLIT = re.compile(r"(?<=[.!?])\s+")
+
+
+def segment_blocks(text: str, min_tokens: int = 50, max_tokens: int = 400) -> list[str]:
+    """Split a note into 50-400 word instruction blocks (whitespace token proxy)."""
+    blocks: list[str] = []
+    for chunk in _BLOCK_SPLIT.split(text):
+        words = chunk.split()
+        if not words:
+            continue
+        if len(words) <= max_tokens:
+            if len(words) >= min_tokens:
+                blocks.append(chunk.strip())
+            continue
+        # too long: split into sentence-sized pieces, hard-splitting a single
+        # sentence that alone exceeds max_tokens (no punctuation in some notes).
+        pieces: list[str] = []
+        for sent in _SENT_SPLIT.split(chunk):
+            words_s = sent.split()
+            if len(words_s) > max_tokens:
+                pieces.extend(" ".join(words_s[i:i + max_tokens])
+                              for i in range(0, len(words_s), max_tokens))
+            elif words_s:
+                pieces.append(sent.strip())
+
+        buf: list[str] = []
+        size = 0
+        for piece in pieces:
+            sw = len(piece.split())
+            if size + sw > max_tokens and buf:
+                blocks.append(" ".join(buf).strip())
+                buf, size = [], 0
+            buf.append(piece)
+            size += sw
+        if buf and size >= min_tokens:
+            blocks.append(" ".join(buf).strip())
+    return [b for b in blocks if 40 <= len(b) <= 3000]
+
+
+# --------------------------------------------------------------------------- #
+# teacher output parsing + validation
+# --------------------------------------------------------------------------- #
+def parse_teacher_output(reply: str) -> tuple[dict[str, str], str]:
+    """Parse ``GLOSSARY: a = b`` + ``REWRITE: ...``; returns ({}, '') on failure."""
+    text = (reply or "").strip()
+    text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+    text = re.sub(r"\s*```$", "", text)
+    match = re.search(r"REWRITE\s*:\s*(.*)$", text, re.IGNORECASE | re.DOTALL)
+    if not match:
+        return {}, ""
+    rewrite = match.group(1).strip()
+    glossary: dict[str, str] = {}
+    gmatch = re.search(r"GLOSSARY\s*:\s*(.*?)(?=REWRITE\s*:)", text,
+                       re.IGNORECASE | re.DOTALL)
+    if gmatch:
+        for line in gmatch.group(1).splitlines():
+            line = line.strip().lstrip("-*• ").strip()
+            if "=" not in line:
+                continue
+            abbr, expansion = line.split("=", 1)
+            abbr, expansion = abbr.strip().strip('"'), expansion.strip().strip('"').rstrip(";,")
+            if abbr and expansion and len(abbr) <= 20:
+                glossary[abbr] = expansion
+    return glossary, rewrite
+
+
+def _abbr_in(text: str, abbr: str) -> bool:
+    return bool(re.search(rf"(?<![\w/]){re.escape(abbr)}(?![\w/])", text, re.IGNORECASE))
+
+
+def build_c1_triples(block_id: str, source: str,
+                     glossary: dict[str, str]) -> list[dict]:
+    """C1 channel: glossary lines become Task-1 (context, abbr, gold) triples."""
+    triples: list[dict] = []
+    for abbr, expansion in glossary.items():
+        if not _abbr_in(source, abbr):
+            continue
+        if expansion.lower() in source.lower():  # answer leakage
+            continue
+        slug = re.sub(r"[^a-z0-9]+", "_", abbr.lower()).strip("_")
+        triples.append({
+            "id": f"c1_{block_id}_{slug}",
+            "task": "task1",
+            "src": "task2_glossary",
+            "input": source,
+            "abbr": abbr,
+            "gold": expansion,
+        })
+    return triples
+
+
+def extract_content_units(source: str) -> list[dict]:
+    """Gold content units for the omission metric (regex + sentence rules)."""
+    units: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(kind: str, value: str, critical: bool) -> None:
+        value = value.strip(" ,;")
+        if not value or (kind, value) in seen:
+            return
+        seen.add((kind, value))
+        units.append({"type": kind, "value": value, "critical": critical})
+
+    for sent in re.split(r"(?<=[.!?])\s+|\n+", source):
+        sent = sent.strip()
+        if not sent:
+            continue
+        low = sent.lower()
+        if DOSE_UNIT.search(sent):
+            add("dose", sent, False)
+        if any(k in low for k in ("follow up", "follow-up", "review", "r/v",
+                                  "return to clinic", "come back")):
+            add("follow_up", sent, False)
+        if any(k in low for k in ("return if", "call", "seek", "emergency",
+                                  "chest pain", "fever", "bleed", "worse", "immediately")):
+            add("red_flag", sent, True)
+    return units
+
+
+# --------------------------------------------------------------------------- #
+# partial store (crash-resumable teacher loop)
+# --------------------------------------------------------------------------- #
+class PartialStore:
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.rows: list[dict] = read_jsonl(self.path) if self.path.exists() else []
+        self.done = {row["id"] for row in self.rows}
+
+    def add(self, row: dict) -> None:
+        if row["id"] in self.done:
+            return
+        with open(self.path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        self.rows.append(row)
+        self.done.add(row["id"])
+
+
+# --------------------------------------------------------------------------- #
+# GPU: teacher + translator
+# --------------------------------------------------------------------------- #
+def run_teacher(prompts: list[str], cfg: dict) -> list[str]:
+    """Batch-generate with the named open-weight teacher (GPU only)."""
+    import torch
+
+    from src.slm_health.models import load_model, load_tokenizer
+
+    tcfg = cfg.get("teacher", {})
+    tok = load_tokenizer(tcfg.get("model", "Qwen/Qwen2.5-7B-Instruct"))
+    tok.padding_side = "left"
+    model = load_model(tcfg.get("model", "Qwen/Qwen2.5-7B-Instruct"),
+                       load_in_4bit=bool(tcfg.get("load_in_4bit", True)),
+                       compute="fp16")
+    batch_size = int(tcfg.get("batch_size", 4))
+    max_new = int(tcfg.get("max_new_tokens", 512))
+    temperature = float(tcfg.get("temperature", 0.2))
+
+    replies: list[str] = []
+    for start in range(0, len(prompts), batch_size):
+        batch = prompts[start:start + batch_size]
+        chats = [tok.apply_chat_template(
+            [{"role": "user", "content": p}], tokenize=False,
+            add_generation_prompt=True) for p in batch]
+        enc = tok(chats, return_tensors="pt", padding=True, truncation=True,
+                  max_length=2048).to(model.device)
+        with torch.inference_mode():
+            out = model.generate(
+                **enc, max_new_tokens=max_new, do_sample=temperature > 0,
+                temperature=max(temperature, 1e-5), top_p=0.9,
+                pad_token_id=tok.pad_token_id,
+            )
+        gen = out[:, enc["input_ids"].shape[1]:]
+        replies.extend(tok.batch_decode(gen, skip_special_tokens=True))
+    return replies
+
+
+def translate_to_hindi(texts: list[str], cfg: dict) -> list[str]:
+    """IndicTrans2 EN->HI (GPU only). Returns [] if the model cannot be loaded."""
+    try:
+        import torch
+        from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+
+        model_name = cfg.get("translator", {}).get(
+            "model", "ai4bharat/indictrans2-en-indic-dist-200M")
+        tok = AutoTokenizer.from_pretrained(model_name, trust_remote_code=True)
+        model = AutoModelForSeq2SeqLM.from_pretrained(
+            model_name, trust_remote_code=True).to("cuda" if torch.cuda.is_available() else "cpu")
+        out: list[str] = []
+        for start in range(0, len(texts), 8):
+            batch = texts[start:start + 8]
+            enc = tok(batch, return_tensors="pt", padding=True,
+                      truncation=True, max_length=512).to(model.device)
+            with torch.inference_mode():
+                gen = model.generate(**enc, max_length=512, num_beams=5)
+            out.extend(tok.batch_decode(gen, skip_special_tokens=True))
+        return out
+    except Exception as exc:  # pragma: no cover - GPU box only
+        print(f"[task2] WARNING: translation skipped ({type(exc).__name__}: {exc})")
+        return []
+
+
+# --------------------------------------------------------------------------- #
+# splits + audit
+# --------------------------------------------------------------------------- #
+def split_train_valid(rows: list[dict], valid_frac: float = 0.05) -> tuple[list[dict], list[dict]]:
+    train, valid = [], []
+    for row in rows:
+        bucket = int(hashlib.sha256(row["id"].encode()).hexdigest(), 16) % 100
+        (valid if bucket < round(valid_frac * 100) else train).append(row)
+    return train, valid
+
+
+def mark_audit(rows: list[dict], fraction: float, seed: int = 42) -> list[dict]:
+    """Mark a stratified ~fraction sample as audit:pending; return those rows."""
+    rng = random.Random(seed)
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for row in rows:
+        groups[row.get("specialty", "")].append(row)
+    audit: list[dict] = []
+    for bucket in groups.values():
+        take = max(1, math.ceil(len(bucket) * fraction)) if bucket else 0
+        for row in rng.sample(bucket, min(take, len(bucket))):
+            row["audit"] = "pending"
+            audit.append(row)
+    return audit
+
+
+# --------------------------------------------------------------------------- #
+# build
+# --------------------------------------------------------------------------- #
+def build(config: dict, limit: int | None = None, dry_run: bool = False,
+          no_translate: bool = False) -> dict:
+    paths = config["paths"]
+    filt = config.get("filters", {})
+    seed = int(config.get("seed", 42))
+
+    rows, dropped = read_mtsamples(paths["raw"])
+    blocks: list[dict] = []
+    for row in rows:
+        if not is_instruction_bearing(row["transcription"], filt.get("require_any", []),
+                                      filt.get("dose_pattern")):
+            dropped["not_instruction_bearing"] += 1
+            continue
+        for j, block in enumerate(segment_blocks(
+                row["transcription"],
+                int(filt.get("min_block_tokens", 50)),
+                int(filt.get("max_block_tokens", 400)))):
+            blocks.append({
+                "id": f"{row['id']}_b{j}",
+                "text": block,
+                "specialty": row["specialty"],
+            })
+    if limit:
+        blocks = blocks[:limit]
+    assert blocks, "no instruction blocks found — check the MTSamples columns/filters"
+    print(f"[task2] {len(rows)} notes -> {len(blocks)} blocks "
+          f"({dict(dropped)})")
+
+    stats = {"raw_rows": len(rows), "dropped": dict(dropped),
+             "instruction_notes": len(rows) - dropped.get("not_instruction_bearing", 0),
+             "blocks": len(blocks)}
+    if dry_run:
+        print("[task2] --dry-run: no model loaded, no files written")
+        return stats
+
+    partial = PartialStore(Path(paths["out_dir"]) / ".partial" / "train.jsonl")
+    todo = [b for b in blocks if b["id"] not in partial.done]
+    print(f"[task2] resuming: {len(blocks) - len(todo)} blocks already done, {len(todo)} to go")
+
+    rejected = Counter()
+    if todo:
+        prompts = [TEACHER_TASK2_PROMPT + "\n\nSOURCE:\n" + b["text"] for b in todo]
+        replies = run_teacher(prompts, config)
+        for block, reply in zip(todo, replies):
+            task2_row, c1_rows, units = _accept(block, reply, config, rejected)
+            if task2_row is None:
+                continue
+            # persisted in the partial file so a resumed run keeps C1 + gold units
+            task2_row["_c1"] = c1_rows
+            task2_row["_units"] = units
+            partial.add(task2_row)
+
+    accepted = partial.rows
+    assert accepted, "teacher produced no accepted pairs — inspect the rejected counts"
+
+    # strip helper fields before writing
+    c1_all: list[dict] = []
+    units_all: list[dict] = []
+    clean: list[dict] = []
+    for row in accepted:
+        c1_all.extend(row.pop("_c1", []))
+        units = row.pop("_units", [])
+        if units:
+            units_all.append({"id": row["id"], "units": units})
+        clean.append(row)
+
+    train, valid = split_train_valid(clean, valid_frac=0.05)
+    audit = mark_audit(train + valid, float(config.get("audit", {}).get("fraction", 0.10)), seed)
+
+    out_dir = Path(paths["out_dir"])
+    write_jsonl(train, out_dir / "train.jsonl")
+    write_jsonl(valid, out_dir / "valid.jsonl")
+    write_jsonl(c1_all, Path(paths["task1_dir"]) / "from_task2.jsonl")
+    write_jsonl(units_all, paths["gold_units"])
+    write_jsonl(audit, out_dir / "c1_audit_sample.jsonl")
+
+    if config.get("translator", {}).get("enabled", True) and not no_translate:
+        texts = [row["source"] for row in train] + [row["messages"][-1]["content"] for row in train]
+        translated = translate_to_hindi(texts, config)
+        if translated and len(translated) == len(texts):
+            n = len(train)
+            hi_rows = []
+            for i, row in enumerate(train):
+                hi_messages = task2_messages(translated[i])
+                hi_messages.append({"role": "assistant", "content": translated[n + i]})
+                hi_rows.append({
+                    "id": row["id"] + "_hi", "task": "task2", "lang": "hi",
+                    "messages": hi_messages, "source": translated[i],
+                    "teacher": config.get("teacher", {}).get("model", ""),
+                })
+            write_jsonl(hi_rows, out_dir / "train_hi.jsonl")
+            stats["hi_rows"] = len(hi_rows)
+
+    stats.update({
+        "accepted": len(clean), "train": len(train), "valid": len(valid),
+        "audit": len(audit), "rejected": dict(rejected),
+        "c1_triples": len(c1_all), "gold_unit_rows": len(units_all),
+    })
+    write_json(out_dir / "stats.json", stats)
+    print(f"[task2] accepted={len(clean)} train={len(train)} valid={len(valid)} "
+          f"c1={len(c1_all)} rejected={dict(rejected)}")
+    return stats
+
+
+def _accept(block: dict, reply: str, config: dict,
+            rejected: Counter) -> tuple[dict | None, list[dict], list[dict]]:
+    glossary, rewrite = parse_teacher_output(reply)
+    if not rewrite:
+        rejected["parse_failure"] += 1
+        return None, [], []
+    gate = dose_integrity(block["text"], rewrite)
+    if not gate["ok"]:
+        rejected["dose_integrity"] += 1
+        return None, [], []
+    if len(rewrite) < 20:
+        rejected["too_short"] += 1
+        return None, [], []
+
+    messages = task2_messages(block["text"])
+    messages.append({"role": "assistant", "content": rewrite})
+    task2_row = {
+        "id": block["id"],
+        "task": "task2",
+        "lang": "en",
+        "messages": messages,
+        "source": block["text"],
+        "specialty": block["specialty"],
+        "glossary": glossary,
+        "teacher": config.get("teacher", {}).get("model", "Qwen/Qwen2.5-7B-Instruct"),
+    }
+    return task2_row, build_c1_triples(block["id"], block["text"], glossary), \
+        extract_content_units(block["text"])
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="MTSamples -> Task-2 pairs")
+    parser.add_argument("--config", default="configs/data_task2.yaml")
+    parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--dry-run", action="store_true",
+                        help="CPU: print counts and exit without loading a model")
+    parser.add_argument("--no-translate", action="store_true")
+    args = parser.parse_args(argv)
+    build(load_yaml(args.config), limit=args.limit, dry_run=args.dry_run,
+          no_translate=args.no_translate)
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

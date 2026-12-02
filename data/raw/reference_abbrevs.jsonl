@@ -1,0 +1,43 @@
+{"abbr": "AC", "gold": "before food", "n_examples": 3, "note": "single sense"}
+{"abbr": "BD", "gold": "twice daily", "n_examples": 3, "note": "single sense"}
+{"abbr": "BM", "gold": "bowel movement", "n_examples": 3, "note": "single sense"}
+{"abbr": "c/o", "gold": "complains of", "n_examples": 3, "note": "single sense"}
+{"abbr": "CA", "gold": "carcinoma", "n_examples": 3, "note": "single sense"}
+{"abbr": "DAMA", "gold": "discharged against medical advice", "n_examples": 3, "note": "single sense"}
+{"abbr": "DC", "gold": "discontinue", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "DC", "gold": "discharge", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "h/o", "gold": "history of", "n_examples": 3, "note": "single sense"}
+{"abbr": "HS", "gold": "at bedtime", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "HS", "gold": "half-strength", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "ICD", "gold": "implantable cardioverter-defibrillator", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "ICD", "gold": "intercostal drain", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "IM", "gold": "intramuscular", "n_examples": 3, "note": "single sense"}
+{"abbr": "IU", "gold": "international units", "n_examples": 3, "note": "single sense"}
+{"abbr": "IV", "gold": "intravenous", "n_examples": 3, "note": "single sense"}
+{"abbr": "k/c/o", "gold": "known case of", "n_examples": 3, "note": "single sense"}
+{"abbr": "LAMA", "gold": "left against medical advice", "n_examples": 3, "note": "single sense"}
+{"abbr": "MS", "gold": "multiple sclerosis", "n_examples": 3, "note": "single sense"}
+{"abbr": "NPO", "gold": "nothing by mouth", "n_examples": 3, "note": "single sense"}
+{"abbr": "OD", "gold": "once daily", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "OD", "gold": "right eye", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "OT", "gold": "occupational therapy", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "OT", "gold": "operation theatre", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "PC", "gold": "after food", "n_examples": 3, "note": "single sense"}
+{"abbr": "PE", "gold": "physical examination", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "PE", "gold": "pulmonary embolism", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "PO", "gold": "by mouth", "n_examples": 3, "note": "single sense"}
+{"abbr": "PR", "gold": "pulse rate", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "PR", "gold": "per rectum", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "PRN", "gold": "as needed", "n_examples": 3, "note": "single sense"}
+{"abbr": "PT", "gold": "prothrombin time", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "PT", "gold": "physiotherapy", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "Q4H", "gold": "every four hours", "n_examples": 3, "note": "single sense"}
+{"abbr": "QID", "gold": "four times daily", "n_examples": 3, "note": "single sense"}
+{"abbr": "QOD", "gold": "every other day", "n_examples": 3, "note": "single sense"}
+{"abbr": "RA", "gold": "room air", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "RA", "gold": "rheumatoid arthritis", "n_examples": 3, "note": "Hand-written from the public references listed in data/SOURCES_INDIAN.md (ISMP 2021, Medabha, M.I.C.E Labs); ambiguous sense"}
+{"abbr": "SC", "gold": "subcutaneous", "n_examples": 3, "note": "single sense"}
+{"abbr": "SOS", "gold": "if required", "n_examples": 3, "note": "single sense"}
+{"abbr": "STAT", "gold": "immediately", "n_examples": 3, "note": "single sense"}
+{"abbr": "TDS", "gold": "three times daily", "n_examples": 3, "note": "single sense"}
+{"abbr": "U", "gold": "units", "n_examples": 3, "note": "single sense"}

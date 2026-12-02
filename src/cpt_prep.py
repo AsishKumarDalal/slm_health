@@ -1,0 +1,181 @@
+"""Build the continued-pretraining corpus from PubMed abstracts (CPU, resumable).
+
+Input : data/raw/pubmed/shard_*.jsonl (from download_data --with-cpt)
+Output: data/processed/cpt/{train,val,test}.jsonl
+        data/processed/cpt/cpt_stats.json
+        data/processed/cpt/.partial/processed_XXXXX.jsonl  (resume shards)
+
+Run: python -m src.cpt_prep [--raw-dir data/raw/pubmed] [--out-dir data/processed/cpt]
+
+No labels, no prompt — raw LM text. 98/1/1 split by seed. This is biomedical
+literature, not patient notes (state that in the report).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import random
+import re
+import time
+from pathlib import Path
+from typing import Iterator
+
+from src.slm_health.data_utils import (
+    read_jsonl, safe_num_proc, write_json, write_jsonl,
+)
+from src.slm_health.progress import doc_bar
+
+DEFAULTS = {
+    "min_chars": 200,
+    "split": (0.98, 0.01, 0.01),
+    "shard_size": 200_000,
+}
+_SPACE = re.compile(r"\s+")
+
+
+# --------------------------------------------------------------------------- #
+# pure helpers
+# --------------------------------------------------------------------------- #
+def build_text(title: str, abstract: str) -> str:
+    return f"{(title or '').strip()}\n{(abstract or '').strip()}".strip()
+
+
+def clean_row(row: dict, min_chars: int = 200) -> dict | None:
+    """Keep abstracts long enough to teach something; one text blob per paper."""
+    title = row.get("title") or row.get("Title") or ""
+    abstract = row.get("abstract") or row.get("Abstract") or ""
+    text = _SPACE.sub(" ", build_text(title, abstract)).strip()
+    if len(text) < min_chars:
+        return None
+    pmid = row.get("PMID") or row.get("pmid")
+    return {"text": text, "pmid": pmid}
+
+
+def split_rows(rows: list[dict], ratios: tuple[float, float, float],
+               seed: int = 42) -> dict[str, list[dict]]:
+    if abs(sum(ratios) - 1.0) > 1e-6:
+        raise ValueError("split ratios must sum to 1")
+    shuffled = list(rows)
+    random.Random(seed).shuffle(shuffled)
+    n = len(shuffled)
+    n_train = math.floor(n * ratios[0])
+    n_val = math.floor(n * ratios[1])
+    return {
+        "train": shuffled[:n_train],
+        "val": shuffled[n_train:n_train + n_val],
+        "test": shuffled[n_train + n_val:],
+    }
+
+
+def make_tokenizer(name: str = "Qwen/Qwen2.5-1.5B-Instruct"):
+    """Accurate token counts on the GPU box; None on the dev box (fallback)."""
+    try:
+        from transformers import AutoTokenizer
+
+        return AutoTokenizer.from_pretrained(name)
+    except Exception:
+        return None
+
+
+def count_tokens(text: str, tokenizer=None) -> int:
+    if tokenizer is not None:
+        return len(tokenizer.encode(text, add_special_tokens=False))
+    return len(text.split())
+
+
+def process_rows(rows: Iterator[dict], min_chars: int, tokenizer=None) -> list[dict]:
+    out: list[dict] = []
+    for row in rows:
+        cleaned = clean_row(row, min_chars)
+        if cleaned is None:
+            continue
+        cleaned["n_tokens"] = count_tokens(cleaned["text"], tokenizer)
+        out.append(cleaned)
+    return out
+
+
+def iter_raw_rows(raw_dir: Path) -> Iterator[dict]:
+    shards = sorted(raw_dir.glob("shard_*.jsonl"))
+    if not shards:
+        raise SystemExit(f"no shard_*.jsonl in {raw_dir} — run "
+                         "python -m src.download_data --with-cpt")
+    for path in shards:
+        yield from read_jsonl(path)
+
+
+# --------------------------------------------------------------------------- #
+# main
+# --------------------------------------------------------------------------- #
+def build(raw_dir: str | Path = "data/raw/pubmed",
+          out_dir: str | Path = "data/processed/cpt",
+          min_chars: int = DEFAULTS["min_chars"],
+          split: tuple[float, float, float] = DEFAULTS["split"],
+          seed: int = 42) -> dict:
+    started = time.time()
+    raw_dir, out_dir = Path(raw_dir), Path(out_dir)
+    partial = out_dir / ".partial"
+    partial.mkdir(parents=True, exist_ok=True)
+
+    raw_shards = sorted(raw_dir.glob("shard_*.jsonl"))
+    if not raw_shards:
+        raise SystemExit(f"no shard_*.jsonl in {raw_dir} — run "
+                         "python -m src.download_data --with-cpt")
+
+    tokenizer = make_tokenizer()
+    if tokenizer is None:
+        print("[cpt_prep] tokenizer unavailable — counting whitespace tokens")
+
+    processed_paths: list[Path] = []
+    for shard in doc_bar(raw_shards, desc="cpt shards", unit=" shard"):
+        target = partial / f"processed_{shard.stem}.jsonl"
+        if target.exists():
+            processed_paths.append(target)
+            continue
+        rows = process_rows(iter(read_jsonl(shard)), min_chars, tokenizer)
+        write_jsonl(rows, target)
+        processed_paths.append(target)
+
+    rows: list[dict] = []
+    for path in processed_paths:
+        rows.extend(read_jsonl(path))
+    assert rows, "no usable abstracts — check the PubMed fields / min_chars"
+
+    splits = split_rows(rows, split, seed=seed)
+    for name, split_rows_ in splits.items():
+        write_jsonl(split_rows_, out_dir / f"{name}.jsonl")
+
+    stats = {
+        "raw_shards": len(raw_shards),
+        "rows": {name: len(part) for name, part in splits.items()},
+        "tokens": {name: sum(r["n_tokens"] for r in part)
+                   for name, part in splits.items()},
+        "mean_tokens": (sum(r["n_tokens"] for r in rows) / len(rows)) if rows else 0,
+        "min_chars": min_chars,
+        "split": list(split),
+        "seed": seed,
+        "prep_seconds": round(time.time() - started, 1),
+        "cpu_count": os.cpu_count(),
+        "num_proc": safe_num_proc(),
+    }
+    write_json(out_dir / "cpt_stats.json", stats)
+    print(f"[cpt_prep] rows={stats['rows']} tokens={stats['tokens']} "
+          f"in {stats['prep_seconds']}s")
+    return stats
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="PubMed -> CPT corpus")
+    parser.add_argument("--raw-dir", default="data/raw/pubmed")
+    parser.add_argument("--out-dir", default="data/processed/cpt")
+    parser.add_argument("--min-chars", type=int, default=DEFAULTS["min_chars"])
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args(argv)
+    build(args.raw_dir, args.out_dir, args.min_chars, DEFAULTS["split"], args.seed)
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
