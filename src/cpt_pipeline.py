@@ -26,6 +26,7 @@ def _paths(cfg: dict) -> dict:
         "val": data.get("val", "data/processed/cpt/val.jsonl"),
         "test": data.get("test", "data/processed/cpt/test.jsonl"),
         "stats": "data/processed/cpt/cpt_stats.json",
+        "max_shards": data.get("max_shards", 6),
         "model": "models/slm_med",
         "log": "results/cpt_log.json",
         "eval": "results/cpt_eval.json",
@@ -54,7 +55,8 @@ def build_phases(cfg: dict, cfg_path: str, no_hf: bool, api) -> list[Phase]:
         _ensure_pubmed(Path(p["raw_dir"]))
         build(raw_dir=p["raw_dir"], out_dir=Path(p["train"]).parent,
               min_chars=int(cfg.get("data", {}).get("min_chars", 200)),
-              seed=int(cfg.get("training", {}).get("seed", 42)))
+              seed=int(cfg.get("training", {}).get("seed", 42)),
+              max_shards=p["max_shards"])
 
     def run_model() -> None:
         from src.cpt_train import train

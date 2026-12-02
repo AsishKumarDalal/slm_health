@@ -30,3 +30,4 @@ data:
   test: data/processed/cpt/test.jsonl
   min_chars: 200
   split: [0.98, 0.01, 0.01]
+  max_shards: 6  # CPT uses only the first 6 sorted shard_*.jsonl (~half of 12)

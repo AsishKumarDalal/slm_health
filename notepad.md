@@ -140,3 +140,10 @@
   `data/raw/pubmed/shard_*.jsonl` is missing; `data_cpt` no longer treats the raw
   directory as a blocking hand-written input. Standalone `cpt_prep` still requires
   the shards, and `download_data --with-cpt` remains the explicit pre-download path.
+
+## Progress 2026-12-02 (CPT data half)
+- `cpt_prep.build()` now defaults to `max_shards=6`, using only the first 6 sorted
+  `shard_*.jsonl` inputs (~half of the 12-shard PubMed subset). `cpt_pipeline`
+  reads `data.max_shards` (`configs/cpt.yaml` sets `6`); `max_shards: null` disables
+  the limit. Standalone CLI: `python -m src.cpt_prep --max-shards 6`. `cpt_stats.json`
+  records `raw_shards`, `raw_shards_available`, and `max_shards`.

@@ -60,6 +60,31 @@ def test_build_resumes_and_writes_files(tmp_path):
     assert stats2["rows"] == stats["rows"]
 
 
+def test_build_limits_to_six_shards_by_default_and_can_override(tmp_path):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    for i in range(8):
+        rows = [{"title": "T", "abstract": "word " * 80, "PMID": f"{i}-{j}"}
+                for j in range(100)]
+        (raw / f"shard_{i:05d}.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    stats = c.build(raw, tmp_path / "out", min_chars=200)
+    assert stats["raw_shards"] == 6
+    assert stats["raw_shards_available"] == 8
+    assert stats["max_shards"] == 6
+    # 6 shards * 100 rows, not all 8 shards.
+    assert sum(stats["rows"].values()) == 600
+
+    stats = c.build(raw, tmp_path / "out2", min_chars=200, max_shards=2)
+    assert stats["raw_shards"] == 2
+    assert sum(stats["rows"].values()) == 200
+
+    stats = c.build(raw, tmp_path / "out3", min_chars=200, max_shards=None)
+    assert stats["raw_shards"] == 8
+    assert sum(stats["rows"].values()) == 800
+
+
 def test_build_without_raw_shards_exits(tmp_path):
     import pytest
     with pytest.raises(SystemExit, match="download_data"):

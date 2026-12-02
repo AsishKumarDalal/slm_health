@@ -6,6 +6,11 @@ Output: data/processed/cpt/{train,val,test}.jsonl
         data/processed/cpt/.partial/processed_XXXXX.jsonl  (resume shards)
 
 Run: python -m src.cpt_prep [--raw-dir data/raw/pubmed] [--out-dir data/processed/cpt]
+     [--max-shards 6]
+
+Only the first `max_shards` sorted `shard_*.jsonl` inputs are used by default
+(6 shards ~= half of the 12-shard PubMed subset). `max_shards=None` disables
+the limit when called from Python.
 
 No labels, no prompt — raw LM text. 98/1/1 split by seed. This is biomedical
 literature, not patient notes (state that in the report).
@@ -32,6 +37,7 @@ DEFAULTS = {
     "min_chars": 200,
     "split": (0.98, 0.01, 0.01),
     "shard_size": 200_000,
+    "max_shards": 6,
 }
 _SPACE = re.compile(r"\s+")
 
@@ -154,16 +160,21 @@ def build(raw_dir: str | Path = "data/raw/pubmed",
           out_dir: str | Path = "data/processed/cpt",
           min_chars: int = DEFAULTS["min_chars"],
           split: tuple[float, float, float] = DEFAULTS["split"],
-          seed: int = 42) -> dict:
+          seed: int = 42,
+          max_shards: int | None = DEFAULTS["max_shards"]) -> dict:
     started = time.time()
     raw_dir, out_dir = Path(raw_dir), Path(out_dir)
     partial = out_dir / ".partial"
     partial.mkdir(parents=True, exist_ok=True)
 
-    raw_shards = sorted(raw_dir.glob("shard_*.jsonl"))
-    if not raw_shards:
+    if max_shards is not None and max_shards < 1:
+        raise ValueError("max_shards must be >= 1 or None")
+
+    all_raw_shards = sorted(raw_dir.glob("shard_*.jsonl"))
+    if not all_raw_shards:
         raise SystemExit(f"no shard_*.jsonl in {raw_dir} — run "
                          "python -m src.download_data --with-cpt")
+    raw_shards = all_raw_shards if max_shards is None else all_raw_shards[:max_shards]
 
     tokenizer = make_tokenizer()
     if tokenizer is None:
@@ -201,6 +212,8 @@ def build(raw_dir: str | Path = "data/raw/pubmed",
 
     stats = {
         "raw_shards": len(raw_shards),
+        "raw_shards_available": len(all_raw_shards),
+        "max_shards": max_shards,
         "rows": row_counts,
         "tokens": token_counts,
         "mean_tokens": total_tokens / total if total else 0,
@@ -223,8 +236,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", default="data/processed/cpt")
     parser.add_argument("--min-chars", type=int, default=DEFAULTS["min_chars"])
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--max-shards", type=int, default=DEFAULTS["max_shards"],
+                        help="use only the first N sorted shard_*.jsonl inputs (default: 6)")
     args = parser.parse_args(argv)
-    build(args.raw_dir, args.out_dir, args.min_chars, DEFAULTS["split"], args.seed)
+    build(args.raw_dir, args.out_dir, args.min_chars, DEFAULTS["split"], args.seed,
+          max_shards=args.max_shards)
     return 0
 
 
