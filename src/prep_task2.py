@@ -295,11 +295,25 @@ def translate_to_hindi(texts: list[str], cfg: dict) -> list[str]:
 # splits + audit
 # --------------------------------------------------------------------------- #
 def split_train_valid(rows: list[dict], valid_frac: float = 0.05) -> tuple[list[dict], list[dict]]:
-    train, valid = [], []
+    train, valid, _ = split_train_valid_test(rows, valid_frac, 0.0)
+    return train, valid
+
+
+def split_train_valid_test(rows: list[dict], valid_frac: float = 0.05,
+                           test_frac: float = 0.05) -> tuple[list[dict], list[dict], list[dict]]:
+    """Deterministic 90/5/5 split by id hash (stable across reruns)."""
+    valid_cut = round(valid_frac * 100)
+    test_cut = round((valid_frac + test_frac) * 100)
+    splits: tuple[list[dict], list[dict], list[dict]] = ([], [], [])
     for row in rows:
         bucket = int(hashlib.sha256(row["id"].encode()).hexdigest(), 16) % 100
-        (valid if bucket < round(valid_frac * 100) else train).append(row)
-    return train, valid
+        if bucket < valid_cut:
+            splits[1].append(row)
+        elif bucket < test_cut:
+            splits[2].append(row)
+        else:
+            splits[0].append(row)
+    return splits
 
 
 def mark_audit(rows: list[dict], fraction: float, seed: int = 42) -> list[dict]:
@@ -386,23 +400,30 @@ def build(config: dict, limit: int | None = None, dry_run: bool = False,
             units_all.append({"id": row["id"], "units": units})
         clean.append(row)
 
-    train, valid = split_train_valid(clean, valid_frac=0.05)
+    train, valid, test = split_train_valid_test(clean, valid_frac=0.05)
     audit = mark_audit(train + valid, float(config.get("audit", {}).get("fraction", 0.10)), seed)
 
     out_dir = Path(paths["out_dir"])
     write_jsonl(train, out_dir / "train.jsonl")
     write_jsonl(valid, out_dir / "valid.jsonl")
+    write_jsonl(test, out_dir / "test.jsonl")
     write_jsonl(c1_all, Path(paths["task1_dir"]) / "from_task2.jsonl")
     write_jsonl(units_all, paths["gold_units"])
     write_jsonl(audit, out_dir / "c1_audit_sample.jsonl")
 
     if config.get("translator", {}).get("enabled", True) and not no_translate:
-        texts = [row["source"] for row in train] + [row["messages"][-1]["content"] for row in train]
-        translated = translate_to_hindi(texts, config)
-        if translated and len(translated) == len(texts):
-            n = len(train)
+        splits = {"train": train, "valid": valid, "test": test}
+        for split_name, split_rows_ in splits.items():
+            if not split_rows_:
+                continue
+            texts = ([row["source"] for row in split_rows_] +
+                     [row["messages"][-1]["content"] for row in split_rows_])
+            translated = translate_to_hindi(texts, config)
+            if not translated or len(translated) != len(texts):
+                continue
+            n = len(split_rows_)
             hi_rows = []
-            for i, row in enumerate(train):
+            for i, row in enumerate(split_rows_):
                 hi_messages = task2_messages(translated[i])
                 hi_messages.append({"role": "assistant", "content": translated[n + i]})
                 hi_rows.append({
@@ -410,11 +431,27 @@ def build(config: dict, limit: int | None = None, dry_run: bool = False,
                     "messages": hi_messages, "source": translated[i],
                     "teacher": config.get("teacher", {}).get("model", ""),
                 })
-            write_jsonl(hi_rows, out_dir / "train_hi.jsonl")
-            stats["hi_rows"] = len(hi_rows)
+            write_jsonl(hi_rows, out_dir / f"{split_name}_hi.jsonl")
+            stats[f"hi_{split_name}"] = len(hi_rows)
+
+        # Translate gold content-unit values so omission is measurable in Hindi too.
+        unit_values = list(dict.fromkeys(
+            u["value"] for row in units_all for u in row.get("units", [])))
+        translated_units = translate_to_hindi(unit_values, config)
+        if translated_units and len(translated_units) == len(unit_values):
+            value_map = dict(zip(unit_values, translated_units))
+            hi_units = [
+                {"id": row["id"] + "_hi",
+                 "units": [{**u, "value": value_map.get(u["value"], u["value"])}
+                           for u in row.get("units", [])]}
+                for row in units_all if row.get("units")
+            ]
+            write_jsonl(hi_units, Path(paths["gold_units"]).with_name("gold_units_hi.jsonl"))
+            stats["gold_unit_rows_hi"] = len(hi_units)
 
     stats.update({
         "accepted": len(clean), "train": len(train), "valid": len(valid),
+        "test": len(test),
         "audit": len(audit), "rejected": dict(rejected),
         "c1_triples": len(c1_all), "gold_unit_rows": len(units_all),
     })
