@@ -213,3 +213,17 @@
   first model/tokenizer import. Working torchvision installs are untouched.
 - The guard is called by the shared model loaders plus every direct Transformers
   import path (SFT/CPT training, CPT tokenizer, teacher/translator, smoke test).
+
+## Progress 2026-12-02 (survive tab switch / terminal disconnect)
+- Switching Kaggle/Jupyter tabs can send SIGHUP to the foreground terminal and
+  kill a long run mid-phase, or drop output. New `slm_health.detach` +
+  `--background` on `src.pipeline` and `src.cpt_pipeline` re-launch
+  `python -u -m <module> ...` in a **new session** (`start_new_session=True`,
+  stdin `/dev/null`, output appended to `runs/pipeline.log` /
+  `runs/cpt_pipeline.log`, `PYTHONUNBUFFERED=1`, `SLM_DETACHED=1` to avoid
+  recursion). Follow with `tail -f runs/pipeline.log`. Phases + `.partial`
+  checkpoints make restarts resumable.
+- Re-verified the broken-torchvision fix by simulating a broken torchvision
+  (`sys.modules['torchvision'] = None`) and calling `prep_task2.run_teacher`:
+  `load_tokenizer` + `load_model` succeed and generation returns. Added unit
+  tests for `detach`. Full suite: 149 passed, 1 skipped.

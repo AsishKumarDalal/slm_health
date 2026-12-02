@@ -45,7 +45,7 @@ LEDGER.md            data provenance
 uv venv .venv --python python3
 uv pip install --python .venv/bin/python pytest pyyaml
 
-.venv/bin/python -m pytest tests -q          # 147 passed, <1 s
+.venv/bin/python -m pytest tests -q          # 149 passed, 1 skipped, <1 s
 ```
 
 Heavy work runs on a GPU box (Kaggle T4×2). Order matters:
@@ -60,9 +60,15 @@ python -m src.pipeline --config configs/train_qlora.yaml --no-hf --dry-run  # pl
 # auto-downloads MeDAL/MTSamples when their raw files are missing
 python -m src.pipeline --config configs/train_qlora.yaml
 
+# ... or run detached so switching tabs / disconnecting doesn't kill it.
+# Runs in a new session, logs to runs/pipeline.log; `tail -f runs/pipeline.log`.
+# Resumable phases + .partial checkpoints mean a stopped run restarts where it left off.
+python -m src.pipeline --config configs/train_qlora.yaml --background
+
 # optional CPT A/B (first run with the base, then with models/slm_med)
 # auto-downloads PubMed (~3.5 GB) when data/raw/pubmed/ has no shard_*.jsonl
 python -m src.cpt_pipeline --config configs/cpt.yaml
+# detached version: python -m src.cpt_pipeline --config configs/cpt.yaml --background
 python -m src.cpt_ablation
 
 # publish only after every measurement exists (publish gate enforces it)

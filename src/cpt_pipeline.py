@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from src.slm_health.data_utils import load_yaml
@@ -98,7 +99,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", choices=["data", "model", "eval"], default=None)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--no-hf", action="store_true")
-    args = parser.parse_args(argv)
+    parser.add_argument("--background", action="store_true",
+                        help="detach: run in a new session, log to "
+                             "runs/cpt_pipeline.log, survive terminal/tab disconnects")
+    raw_argv = list(argv) if argv is not None else sys.argv[1:]
+    args = parser.parse_args(raw_argv)
+
+    if args.background:
+        from src.slm_health.detach import relaunch_detached
+
+        if relaunch_detached("src.cpt_pipeline", raw_argv,
+                             "runs/cpt_pipeline.log"):
+            return 0
+
+    # Broken Kaggle torchvision must not break text-only Transformers imports.
+    from src.slm_health.compat import disable_broken_torchvision
+
+    disable_broken_torchvision()
 
     cfg = load_yaml(args.config)
     api = preflight_hf(cfg["HF_REPO"], args.no_hf,

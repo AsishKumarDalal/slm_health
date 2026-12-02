@@ -11,6 +11,7 @@ Raw MeDAL/MTSamples files are downloaded automatically when missing.
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from src.slm_health.data_utils import exists_nonempty, load_yaml
@@ -159,7 +160,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--no-hf", action="store_true")
     parser.add_argument("--regenerate-c2", action="store_true")
-    args = parser.parse_args(argv)
+    parser.add_argument("--background", action="store_true",
+                        help="detach: run in a new session, log to "
+                             "runs/pipeline.log, survive terminal/tab disconnects")
+    raw_argv = list(argv) if argv is not None else sys.argv[1:]
+    args = parser.parse_args(raw_argv)
+
+    if args.background:
+        from src.slm_health.detach import relaunch_detached
+
+        if relaunch_detached("src.pipeline", raw_argv, "runs/pipeline.log"):
+            return 0
+
+    # Broken Kaggle torchvision must not break text-only Transformers imports.
+    from src.slm_health.compat import disable_broken_torchvision
+
+    disable_broken_torchvision()
 
     cfg = load_yaml(args.config)
     cfg1 = load_yaml(args.data_task1_config)
