@@ -174,3 +174,9 @@
 - Measured on a T4: loading the full 1.17M-row train split peaks at 0.42 GB RSS
   (Arrow mmap). A train-mode forward+backward at batch 2 x 1024 tokens peaks at
   7.1 GB VRAM with gradient checkpointing, so the 2 x 8 accumulation config fits.
+
+## Progress 2026-12-02 (MeDAL direct archive)
+- `datasets` now rejects the legacy `McGill-NLP/medal` loading script. `download_medal`
+  therefore streams the official `data/pretrain_subset.zip` (~2.1 GB), extracts only
+  `train.csv`/`valid.csv`/`test.csv`, and removes the archive. The `loader=` seam is
+  retained for offline tests; `download_data --with-cpt` is unchanged.

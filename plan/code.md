@@ -476,7 +476,7 @@ Each training entry point **detects the GPUs itself** (§0.6) and **runs the HF 
 
 | Source | How |
 |---|---|
-| MeDAL | `load_dataset("McGill-NLP/medal")` → splits `train`, `valid`, `test` |
+| MeDAL | stream the official `data/pretrain_subset.zip` from `McGill-NLP/medal` and extract `train.csv` / `valid.csv` / `test.csv` (the HF repo still ships a legacy loading script, which `datasets` no longer supports) |
 | MTSamples | `load_dataset("harishnair04/mtsamples")["train"]` → 4,999 rows, 17 MB. **HF needs no login** (the rules ban login-walled data; Kaggle's API needs a token → HF is primary, Kaggle CC0 copy = fallback) |
 | PubMed abstracts *(only if running CPT)* | `load_dataset("slinusc/PubMedAbstractsSubset")` → 2,392,165 rows, **CC0-1.0**, 3.49 GB. Flag-gated: `--with-cpt` skips it otherwise (keeps the normal run under a minute) |
 

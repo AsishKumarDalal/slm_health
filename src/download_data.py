@@ -17,6 +17,9 @@ import argparse
 import csv
 import datetime as dt
 import os
+import shutil
+import urllib.request
+import zipfile
 from pathlib import Path
 from typing import Iterable, Iterator
 
@@ -25,6 +28,10 @@ from src.slm_health.data_utils import sha256, write_json, write_jsonl
 MEDAL = {
     "name": "McGill-NLP/medal",
     "url": "https://huggingface.co/datasets/McGill-NLP/medal",
+    "archive_url": (
+        "https://huggingface.co/datasets/McGill-NLP/medal/resolve/main/"
+        "data/pretrain_subset.zip"
+    ),
     "licence": "CC-BY-4.0 (paper)",
     "splits": ("train", "valid", "test"),
 }
@@ -145,17 +152,80 @@ def _export_split(split, path: Path) -> None:
 # --------------------------------------------------------------------------- #
 # dataset downloaders
 # --------------------------------------------------------------------------- #
+def _download_with_progress(url: str, dest: str | Path) -> Path:
+    """Stream ``url`` to ``dest`` with Range resume and coarse progress prints."""
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    start = part.stat().st_size if part.exists() else 0
+    headers = {"User-Agent": "slm_health-downloader"}
+    if start:
+        headers["Range"] = f"bytes={start}-"
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        resumed = start and getattr(resp, "status", 200) == 206
+        if start and not resumed:
+            start = 0
+            part.unlink(missing_ok=True)
+        length = resp.headers.get("Content-Length", "")
+        total = start + int(length) if length.isdigit() else 0
+        done = start
+        next_pct = 10
+        with open(part, "ab" if resumed else "wb") as fh:
+            while True:
+                chunk = resp.read(8 * 1024 * 1024)
+                if not chunk:
+                    break
+                fh.write(chunk)
+                done += len(chunk)
+                if total:
+                    pct = int(done * 100 / total)
+                    if pct >= next_pct:
+                        print(f"[medal] downloading {pct}% "
+                              f"({done / 1e9:.1f}/{total / 1e9:.1f} GB)")
+                        next_pct = (pct // 10 + 1) * 10
+    os.replace(part, dest)
+    return dest
+
+
+def _extract_medal_archive(archive: str | Path, out_dir: str | Path) -> None:
+    """Extract only the three official MeDAL CSV splits from the zip."""
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    wanted = {f"{split}.csv" for split in MEDAL["splits"]}
+    written: set[str] = set()
+    with zipfile.ZipFile(archive) as zf:
+        for info in zf.infolist():
+            name = Path(info.filename).name
+            if name not in wanted:
+                continue
+            tmp = out / f"{name}.tmp"
+            with zf.open(info) as src, open(tmp, "wb") as dst:
+                shutil.copyfileobj(src, dst, length=8 * 1024 * 1024)
+            os.replace(tmp, out / name)
+            written.add(name)
+    missing = wanted - written
+    if missing:
+        raise SystemExit(f"[medal] archive missing splits: {sorted(missing)}")
+
+
 def download_medal(raw_dir: str | Path, force: bool = False, loader=None,
                    out_dir: str | Path | None = None) -> dict:
-    """Download MeDAL CSVs; ``out_dir`` overrides ``<raw_dir>/medal``."""
+    """Download MeDAL CSVs; ``out_dir`` overrides ``<raw_dir>/medal``.
+
+    The HF repo still ships a loading script, which ``datasets`` no longer
+    supports. By default we therefore stream the official pretrain zip and
+    extract ``train.csv`` / ``valid.csv`` / ``test.csv`` directly. The
+    ``loader`` seam remains for offline tests and alternate mirrors.
+    """
     out = Path(out_dir) if out_dir is not None else Path(raw_dir) / "medal"
     targets = {s: out / f"{s}.csv" for s in MEDAL["splits"]}
     present = all(p.exists() and p.stat().st_size > 0 for p in targets.values())
 
     if present and not force:
         print("[medal] files already present — skip download")
-    else:
-        dataset = (loader or _require_datasets())(MEDAL["name"])
+    elif loader is not None:
+        dataset = loader(MEDAL["name"])
         available = dict(dataset)
         for split in MEDAL["splits"]:
             key = split
@@ -165,6 +235,17 @@ def download_medal(raw_dir: str | Path, force: bool = False, loader=None,
                 raise SystemExit(f"[medal] split {split!r} not in {list(available)}")
             _export_split(available[key], targets[split])
             print(f"[medal] wrote {targets[split]} ({len(available[key])} rows)")
+    else:
+        archive = out / ".pretrain_subset.zip"
+        if force:
+            archive.unlink(missing_ok=True)
+        if not archive.exists() or archive.stat().st_size == 0:
+            print(f"[medal] downloading official pretrain archive "
+                  f"(~2.1 GB) from {MEDAL['archive_url']}")
+            _download_with_progress(MEDAL["archive_url"], archive)
+        _extract_medal_archive(archive, out)
+        archive.unlink(missing_ok=True)
+        print(f"[medal] extracted {', '.join(sorted(p.name for p in targets.values()))}")
 
     rows = {s: count_csv_rows(p) for s, p in targets.items()}
     payload = manifest_payload(

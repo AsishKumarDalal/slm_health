@@ -1,9 +1,20 @@
 import csv
 import json
+import zipfile
+from pathlib import Path
 
 import pytest
 
 import src.download_data as dd
+
+
+def _write_medal_zip(path):
+    header = "abstract_id,text,location,label\n"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("train.csv", header + "1,the patient took pt,17,physical therapy\n")
+        zf.writestr("valid.csv", header + "2,elevated pt was noted,9,prothrombin time\n")
+        zf.writestr("test.csv", header + "3,the patient took pt,17,physical therapy\n")
+        zf.writestr("README.txt", "not a split\n")
 
 
 def test_manifest_payload_shape():
@@ -72,6 +83,34 @@ def test_download_medal_force_uses_loader(tmp_path):
     manifest = json.loads((tmp_path / "medal" / "MANIFEST.json").read_text())
     assert manifest["files"]["train.csv"]["bytes"] > 0
     assert manifest["licence"].startswith("CC-BY-4.0")
+
+
+def test_extract_medal_archive_only_csv_splits(tmp_path):
+    archive = tmp_path / "medal.zip"
+    _write_medal_zip(archive)
+
+    dd._extract_medal_archive(archive, tmp_path / "out")
+    for name in ("train.csv", "valid.csv", "test.csv"):
+        assert (tmp_path / "out" / name).exists()
+    assert not (tmp_path / "out" / "README.txt").exists()
+    assert not (tmp_path / "out" / "train.csv.tmp").exists()
+
+
+def test_download_medal_uses_archive_when_no_loader(tmp_path, monkeypatch):
+    def fake_download(url, dest):
+        assert "pretrain_subset.zip" in url
+        Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        _write_medal_zip(dest)
+        return dest
+
+    monkeypatch.setattr(dd, "_download_with_progress", fake_download)
+    payload = dd.download_medal(tmp_path / "raw", out_dir=tmp_path / "custom")
+
+    assert (tmp_path / "custom" / "train.csv").exists()
+    assert (tmp_path / "custom" / "valid.csv").exists()
+    assert (tmp_path / "custom" / "test.csv").exists()
+    assert not (tmp_path / "custom" / ".pretrain_subset.zip").exists()
+    assert payload["rows"] == {"train": 1, "valid": 1, "test": 1}
 
 
 def test_download_medal_honours_custom_out_dir(tmp_path):

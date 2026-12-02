@@ -16,6 +16,8 @@
 
 **Rules:** public data only; nothing behind login/paywall/robots.txt. Datasets 1–3 are
 downloaded by `python -m src.download_data [--with-cpt]`, which writes the manifests.
+MeDAL is fetched as the official `pretrain_subset.zip` and extracted, because its HF
+repo still uses a legacy dataset script unsupported by modern `datasets`.
 
 > Note: `data/eval/indian_100.jsonl` and `data/raw/c3_authored.jsonl` are **synthetic,
 > de-identified** examples authored from the public reference tables above — no patient data.
