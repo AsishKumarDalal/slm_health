@@ -36,6 +36,25 @@ def test_read_medal_csv_drops_bad_rows(tmp_path):
     assert rows[0]["abbr"] == "pt"
 
 
+def test_read_medal_csv_accepts_official_uppercase_header(tmp_path):
+    path = tmp_path / "train.csv"
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(
+            fh, fieldnames=["ABSTRACT_ID", "TEXT", "LOCATION", "LABEL"])
+        writer.writeheader()
+        writer.writerow({
+            "ABSTRACT_ID": 1, "TEXT": "the patient took pt for rehab",
+            "LOCATION": 3, "LABEL": "physical therapy",
+        })
+
+    rows, dropped = p.read_medal_csv(path)
+    assert dropped == {}
+    assert rows == [{
+        "text": "the patient took pt for rehab", "location": 3,
+        "label": "physical therapy", "abbr": "pt",
+    }]
+
+
 def test_ambiguity_map_and_filter(tmp_path):
     path = tmp_path / "train.csv"
     _write_csv(path, _mixed_rows())

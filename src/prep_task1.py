@@ -1,6 +1,7 @@
 """Turn raw MeDAL into Task-1 training/eval files.
 
-Input : data/raw/medal/{train,valid,test}.csv  (columns: text, location, label)
+Input : data/raw/medal/{train,valid,test}.csv  (official archive header:
+        ABSTRACT_ID,TEXT,LOCATION,LABEL; matching is case-insensitive)
 Output: data/processed/task1/
           medal_train.jsonl   chat format (loss on the assistant turn)
           valid.jsonl         chat format (per-task val loss)
@@ -39,9 +40,13 @@ def read_medal_csv(path: str | Path) -> tuple[list[dict], Counter]:
     dropped: Counter = Counter()
     with open(path, "r", encoding="utf-8", newline="") as fh:
         for raw in csv.DictReader(fh):
-            text = raw.get("text") or ""
-            label = (raw.get("label") or "").strip()
-            abbr = word_at(text, raw.get("location"))
+            # The official pretrain zip uses upper-case headers; older mirrors
+            # and test fixtures use lower-case. Normalise once per row.
+            fields = {str(k).strip().lower(): v for k, v in raw.items()}
+            text = fields.get("text") or ""
+            label = (fields.get("label") or "").strip()
+            location = fields.get("location")
+            abbr = word_at(text, location)
             if not text.strip():
                 dropped["empty_text"] += 1
             elif not label:
@@ -53,7 +58,7 @@ def read_medal_csv(path: str | Path) -> tuple[list[dict], Counter]:
             else:
                 rows.append({
                     "text": text,
-                    "location": int(raw["location"]),
+                    "location": int(location),
                     "label": label,
                     "abbr": abbr,
                 })
@@ -117,20 +122,36 @@ def build(config: dict) -> dict:
     seed = int(config.get("seed", 42))
     targets = config.get("targets", {})
 
-    raw: dict[str, list[dict]] = {}
+    raw_rows: dict[str, int] = {}
     dropped: dict[str, dict] = {}
-    for split in ("train", "valid", "test"):
-        raw[split], dropped[split] = read_medal_csv(paths[f"raw_{split}"])
-    assert raw["train"], "MeDAL train split is empty — did download_data run?"
+    filtered_rows: dict[str, int] = {}
+    sampled: dict[str, list[dict]] = {}
 
-    ambiguous = ambiguity_map(raw["train"])
+    # MeDAL train is ~3.3 GB. Keep only one raw split in memory at a time, then
+    # release the non-ambiguous rows before sampling.
+    rows, dropped["train"] = read_medal_csv(paths["raw_train"])
+    raw_rows["train"] = len(rows)
+    assert rows, "MeDAL train split is empty — did download_data run?"
+
+    ambiguous = ambiguity_map(rows)
     assert ambiguous, "no ambiguous abbreviations found; check the MeDAL columns"
 
-    filtered = {split: filter_ambiguous(rows, ambiguous) for split, rows in raw.items()}
-    sampled = {
-        split: stratified_sample(rows, int(targets.get(split, len(rows))), "abbr", seed)
-        for split, rows in filtered.items()
-    }
+    filtered = filter_ambiguous(rows, ambiguous)
+    filtered_rows["train"] = len(filtered)
+    del rows
+    sampled["train"] = stratified_sample(
+        filtered, int(targets.get("train", len(filtered))), "abbr", seed)
+    del filtered
+
+    for split in ("valid", "test"):
+        rows, dropped[split] = read_medal_csv(paths[f"raw_{split}"])
+        raw_rows[split] = len(rows)
+        filtered = filter_ambiguous(rows, ambiguous)
+        filtered_rows[split] = len(filtered)
+        del rows
+        sampled[split] = stratified_sample(
+            filtered, int(targets.get(split, len(filtered))), "abbr", seed)
+        del filtered
 
     out_dir = Path(paths["out_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -158,10 +179,10 @@ def build(config: dict) -> dict:
 
     stats = {
         "seed": seed,
-        "raw_rows": {s: len(r) for s, r in raw.items()},
+        "raw_rows": raw_rows,
         "dropped": {s: dict(d) for s, d in dropped.items()},
         "ambiguous_abbreviations": len(ambiguous),
-        "filtered_rows": {s: len(r) for s, r in filtered.items()},
+        "filtered_rows": filtered_rows,
         "sampled_rows": {s: len(r) for s, r in sampled.items()},
         "bench_slice": {"start": start, "end": end, "n": len(slice_rows)},
         "abbr_coverage": len(counts),

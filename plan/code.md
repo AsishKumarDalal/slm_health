@@ -518,18 +518,19 @@ data/raw/pubmed/MANIFEST.json
 
 #### Input format (raw MeDAL CSV)
 
-Three columns:
+The official archive header is upper-case and includes an `ABSTRACT_ID` column;
+the reader matches column names case-insensitively and ignores `ABSTRACT_ID`:
 
 | column | meaning | example |
 |---|---|---|
-| `text` | the abstract, **lowercased, punctuation removed** | `the patient was treated for dhf with oral rehydration` |
-| `location` | **word index** of the abbreviation inside `text` | `7` |
-| `label` | the gold expansion that was removed | `dengue hemorrhagic fever` |
+| `TEXT` | the abstract, **lowercased, punctuation removed** | `the patient was treated for dhf with oral rehydration` |
+| `LOCATION` | **word index** of the abbreviation inside `TEXT` | `7` |
+| `LABEL` | the gold expansion that was removed | `dengue hemorrhagic fever` |
 
 ```csv
-text,location,label
-the patient was treated for dhf with oral rehydration,7,dengue hemorrhagic fever
-elevated pt was noted in the coagulation panel,1,prothrombin time
+ABSTRACT_ID,TEXT,LOCATION,LABEL
+12345,the patient was treated for dhf with oral rehydration,7,dengue hemorrhagic fever
+12346,elevated pt was noted in the coagulation panel,1,prothrombin time
 ```
 
 The abbreviation is `text.split()[location]` → `"dhf"`.

@@ -27,6 +27,13 @@ def test_scan_counts_and_labels():
     assert scan["skipped"] == 1
 
 
+def test_scan_accepts_official_uppercase_rows():
+    rows = [{"TEXT": "tab x od", "LOCATION": "2", "LABEL": "once daily"}]
+    scan = sc.scan_medal_rows(rows, ["OD"])
+    assert scan["counts"]["od"] == 1
+    assert scan["labels"]["od"]["once daily"] == 1
+
+
 def test_build_coverage_rows():
     rows = sc.build_coverage_rows(
         counts={"od": 2, "k/c/o": 0},

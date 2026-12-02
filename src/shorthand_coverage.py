@@ -1,6 +1,6 @@
 """Audit whether MeDAL train already covers Indian ward/prescription shorthand.
 
-Input : data/raw/medal/train.csv (text, location, label)
+Input : data/raw/medal/train.csv (TEXT, LOCATION, LABEL; case-insensitive)
         data/eval/indian_100.jsonl (optional; frozen test items)
 Output: results/shorthand_coverage.md
 
@@ -16,6 +16,7 @@ import argparse
 import csv
 from collections import Counter, defaultdict
 from pathlib import Path
+from typing import Iterable
 
 from src.slm_health.data_utils import atomic_write_text, read_jsonl, word_at
 
@@ -42,21 +43,22 @@ def target_abbrs(fixed: list[str] | None = None,
     return sorted(wanted.values(), key=str.lower)
 
 
-def scan_medal_rows(rows: list[dict], targets: list[str]) -> dict:
+def scan_medal_rows(rows: Iterable[dict], targets: list[str]) -> dict:
     """Count target abbreviations and record their gold-label distributions."""
     lookup = {t.lower(): t for t in targets}
     counts: Counter = Counter()
     labels: dict[str, Counter] = defaultdict(Counter)
     skipped = 0
     for row in rows:
-        abbr = word_at(row.get("text"), row.get("location"))
+        fields = {str(k).strip().lower(): v for k, v in row.items()}
+        abbr = word_at(fields.get("text"), fields.get("location"))
         if abbr is None:
             skipped += 1
             continue
         key = abbr.lower()
         if key in lookup:
             counts[key] += 1
-            labels[key][(row.get("label") or "").strip()] += 1
+            labels[key][(fields.get("label") or "").strip()] += 1
     return {"counts": counts, "labels": labels, "skipped": skipped}
 
 
@@ -117,16 +119,15 @@ def main(argv: list[str] | None = None) -> int:
     medal_path = Path(args.medal)
     if not medal_path.exists():
         raise SystemExit(f"missing {medal_path} — run python -m src.download_data first")
-    with open(medal_path, "r", encoding="utf-8", newline="") as fh:
-        rows = list(csv.DictReader(fh))
-
     indian_path = Path(args.indian)
     indian_items = read_jsonl(indian_path) if indian_path.exists() else []
     if not indian_items:
         print(f"[shorthand] {indian_path} not found — auditing the fixed list only")
 
     targets = target_abbrs(FIXED_TARGETS, indian_items)
-    scan = scan_medal_rows(rows, targets)
+    # Stream the 3+ GB CSV; never materialise every row as a Python dict.
+    with open(medal_path, "r", encoding="utf-8", newline="") as fh:
+        scan = scan_medal_rows(csv.DictReader(fh), targets)
     coverage = build_coverage_rows(scan["counts"], scan["labels"], indian_items, targets)
     markdown = render_markdown(coverage)
 

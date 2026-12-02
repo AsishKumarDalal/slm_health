@@ -196,3 +196,11 @@
   therefore streams the official `data/pretrain_subset.zip` (~2.1 GB), extracts only
   `train.csv`/`valid.csv`/`test.csv`, and removes the archive. The `loader=` seam is
   retained for offline tests; `download_data --with-cpt` is unchanged.
+
+## Progress 2026-12-02 (MeDAL official CSV header)
+- The official `pretrain_subset.zip` CSVs use `ABSTRACT_ID,TEXT,LOCATION,LABEL`.
+  `prep_task1.read_medal_csv` and `shorthand_coverage.scan_medal_rows` now
+  normalise headers case-insensitively, so the archive works without rewriting CSVs.
+- `prep_task1` now keeps only one raw split in memory at a time and drops
+  non-ambiguous rows before sampling; `shorthand_coverage` streams the CSV instead
+  of materialising ~3M row dicts. This avoids a second Kaggle RAM failure.
