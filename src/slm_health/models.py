@@ -39,6 +39,27 @@ def load_tokenizer(name: str, **kwargs: Any):
     return tok
 
 
+def merge_adapter_to_fp16(base_model: str, adapter_dir: str, out_dir: str,
+                          trust_remote_code: bool = False) -> str:
+    """Fold a LoRA adapter into fp16 base weights and save a normal model folder.
+
+    Never save 4-bit: a 4-bit folder cannot be loaded with plain ``from_pretrained``.
+    """
+    import torch
+    from peft import PeftModel
+    from transformers import AutoModelForCausalLM
+
+    model = AutoModelForCausalLM.from_pretrained(
+        base_model, torch_dtype=torch.float16,
+        trust_remote_code=trust_remote_code)
+    model = PeftModel.from_pretrained(model, adapter_dir)
+    model = model.merge_and_unload()
+    model.save_pretrained(out_dir, safe_serialization=True)
+    load_tokenizer(base_model, trust_remote_code=trust_remote_code).save_pretrained(out_dir)
+    print(f"[merge] saved fp16 model to {out_dir}")
+    return out_dir
+
+
 def load_model(name: str, load_in_4bit: bool = True, compute: str = "fp16",
                quant_type: str = "nf4", double_quant: bool = True,
                device_map: str | None = "auto", **kwargs: Any):

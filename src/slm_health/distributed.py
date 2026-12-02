@@ -42,11 +42,15 @@ def in_ddp_worker() -> bool:
 
 
 def run_on_all_gpus(train_fn: Callable, *args, module: str,
-                    child_args: list[str] | None = None):
-    """Run ``train_fn`` on 1 GPU directly, or launch a 2-worker DDP child."""
+                    child_args: list[str] | None = None, **kwargs):
+    """Run ``train_fn`` on 1 GPU directly, or launch a 2-worker DDP child.
+
+    Keyword args are used only in the direct (single-GPU) path; the DDP child
+    re-enters ``module``'s ``main`` and rebuilds them from argv/config.
+    """
     n = visible_gpu_count()
     if n <= 1 or in_ddp_worker():
-        return train_fn(*args)
+        return train_fn(*args, **kwargs)
 
     if not module:
         raise ValueError("module is required to launch the DDP child")

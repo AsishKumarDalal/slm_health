@@ -1,0 +1,85 @@
+"""Small training helpers shared by SFT and CPT (no torch at import time).
+
+Pure helpers (batch math, checkpoint discovery, log payloads) are unit-tested on
+the CPU box; ``make_hour_callback`` builds a ``TrainerCallback`` lazily.
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+
+def effective_batch(per_device: int, grad_accum: int, n_gpus: int) -> int:
+    """Effective batch; double grad-accum on 1 GPU to keep it constant."""
+    grad_accum = grad_accum * 2 if n_gpus <= 1 else grad_accum
+    return per_device * grad_accum * max(1, n_gpus)
+
+
+def adjusted_grad_accum(grad_accum: int, n_gpus: int) -> int:
+    return grad_accum * 2 if n_gpus <= 1 else grad_accum
+
+
+def latest_checkpoint(runs_dir: str | Path) -> str | None:
+    """Highest-numbered ``hour_*`` checkpoint, or None."""
+    root = Path(runs_dir)
+    if not root.exists():
+        return None
+    ckpts = [p for p in root.glob("hour_*") if p.is_dir()]
+    if not ckpts:
+        return None
+    return str(sorted(ckpts, key=lambda p: p.name)[-1])
+
+
+def should_stop(elapsed_hours: float, max_hours: float) -> bool:
+    return elapsed_hours >= max_hours
+
+
+def library_versions() -> dict:
+    out = {}
+    for name in ("torch", "transformers", "peft", "trl", "datasets", "bitsandbytes"):
+        try:
+            module = __import__(name)
+            out[name] = getattr(module, "__version__", "?")
+        except ImportError:
+            out[name] = None
+    return out
+
+
+def make_hour_callback(max_hours: float, push_every_hours: float,
+                       on_push, bar=None):
+    """Hour-budget bar + periodic push callback (built lazily for transformers)."""
+    from transformers import TrainerCallback
+
+    class HourBudgetCallback(TrainerCallback):
+        def __init__(self):
+            self.start = time.monotonic()
+            self.last_push = self.start
+            self.stopped = False
+
+        def elapsed_hours(self) -> float:
+            return (time.monotonic() - self.start) / 3600.0
+
+        def on_step_end(self, args, state, control, **kwargs):
+            hours = self.elapsed_hours()
+            if bar is not None:
+                bar.update(max(0.0, hours - float(getattr(bar, "n", 0.0))))
+            if should_stop(hours, max_hours) and not self.stopped:
+                self.stopped = True
+                control.should_training_stop = True
+                print(f"[budget] {hours:.2f}h >= max_hours={max_hours} — stopping cleanly")
+            return control
+
+        def on_evaluate(self, args, state, control, metrics=None, **kwargs):
+            if not state.is_world_process_zero:
+                return control
+            hours = self.elapsed_hours()
+            if (hours - self._last_push_hours()) >= push_every_hours:
+                self.last_push = time.monotonic()
+                on_push(state.global_step, metrics or {})
+            return control
+
+        def _last_push_hours(self) -> float:
+            return (self.last_push - self.start) / 3600.0
+
+    return HourBudgetCallback()
