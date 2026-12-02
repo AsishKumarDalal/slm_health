@@ -129,3 +129,31 @@ def test_ensure_chat_converts_flat_c1_rows():
     assert "Sentence: Take it OD." in chat["messages"][1]["content"]
     already = _chat("x", "OD", "once daily")
     assert m.ensure_chat(already) == already
+
+
+def test_build_turns_flat_c1_into_chat_rows(tmp_path, monkeypatch):
+    import shutil
+    from pathlib import Path
+
+    from src.slm_health.data_utils import read_jsonl, write_jsonl
+
+    repo = Path.cwd()
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data/processed/task1").mkdir(parents=True)
+    (tmp_path / "data/raw").mkdir(parents=True)
+    (tmp_path / "data/eval").mkdir(parents=True)
+    write_jsonl([_chat("Take it OD.", "OD", "once daily", f"m{i}")
+                 for i in range(20)], "data/processed/task1/medal_train.jsonl")
+    write_jsonl([{"id": "c1_1", "task": "task1", "src": "task2_glossary",
+                  "input": "Take it OD.", "abbr": "OD", "gold": "once daily"}],
+                "data/processed/task1/from_task2.jsonl")
+    write_jsonl([_chat("Take it BD.", "BD", "twice a day", "c3_1")],
+                "data/raw/c3_authored.jsonl")
+    shutil.copy(repo / "data/eval/indian_100.jsonl", "data/eval/indian_100.jsonl")
+    cfg = {"seed": 42, "shorthand_share": 0.18,
+           "paths": {"out_dir": "data/processed/task1"}}
+    m.build(cfg, use_embeddings=False)
+    rows = read_jsonl("data/processed/task1/train.jsonl")
+    assert rows
+    assert all(r.get("messages") and r["messages"][-1]["role"] == "assistant"
+               for r in rows)

@@ -131,3 +131,6 @@
   `trainer.state.log_history`.
 - `cpt_eval` masks padding labels with `-100` (loss no longer inflated by pads).
 - CPU suite: **128 passing**.
+- Added an integration test that runs `build_task1_mix.build()` on temp dirs and
+  asserts every final training row has `messages` (this is the regression test for
+  the C1 flat-row bug). Suite: **129 passing**.

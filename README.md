@@ -13,7 +13,7 @@ The full plan is in [`plan/plan.md`](plan/plan.md); the file-by-file spec is
 ## Status
 
 All source files from `plan/code.md` are implemented. The CPU-only dev box runs
-**128 unit tests** (synthetic fixtures, no network, no model loads); GPU scripts are
+**129 unit tests** (synthetic fixtures, no network, no model loads); GPU scripts are
 written with lazy heavy imports and have not been executed here. Execution order and
 the only remaining work (data downloads, teacher/CPT/SFT runs, human audit) are tracked
 in `notepad.md` and `LEDGER.md`.
@@ -45,7 +45,7 @@ LEDGER.md            data provenance
 uv venv .venv --python python3
 uv pip install --python .venv/bin/python pytest pyyaml
 
-.venv/bin/python -m pytest tests -q          # 128 passed, <1 s
+.venv/bin/python -m pytest tests -q          # 129 passed, <1 s
 ```
 
 Heavy work runs on a GPU box (Kaggle T4×2). Order matters:
