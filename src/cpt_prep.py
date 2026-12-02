@@ -106,6 +106,47 @@ def iter_raw_rows(raw_dir: Path) -> Iterator[dict]:
         yield from read_jsonl(path)
 
 
+def count_lines(paths: list[Path]) -> int:
+    total = 0
+    for path in paths:
+        with open(path, "rb") as fh:
+            total += sum(1 for _ in fh)
+    return total
+
+
+def stream_split(paths: list[Path], out_dir: Path,
+                 ratios: tuple[float, float, float], seed: int = 42) -> dict:
+    """Hash-split >200k rows straight to disk (never holds the corpus in RAM)."""
+    import hashlib
+    import os
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tmp_dir = out_dir / ".partial"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    names = ("train", "val", "test")
+    cuts = (round(ratios[0] * 10000),
+            round((ratios[0] + ratios[1]) * 10000))
+    handles = {name: open(tmp_dir / f"split_{name}.tmp", "w", encoding="utf-8")
+               for name in names}
+    counts = {name: 0 for name in names}
+    tokens = {name: 0 for name in names}
+    try:
+        for path in paths:
+            for row in read_jsonl(path):
+                key = str(row.get("pmid") or row.get("text", ""))
+                bucket = int(hashlib.sha256(f"{seed}:{key}".encode()).hexdigest(), 16) % 10000
+                name = "train" if bucket < cuts[0] else ("val" if bucket < cuts[1] else "test")
+                handles[name].write(json.dumps(row, ensure_ascii=False) + "\n")
+                counts[name] += 1
+                tokens[name] += int(row.get("n_tokens", 0))
+    finally:
+        for fh in handles.values():
+            fh.close()
+    for name in names:
+        os.replace(tmp_dir / f"split_{name}.tmp", out_dir / f"{name}.jsonl")
+    return {"rows": counts, "tokens": tokens}
+
+
 # --------------------------------------------------------------------------- #
 # main
 # --------------------------------------------------------------------------- #
@@ -138,21 +179,31 @@ def build(raw_dir: str | Path = "data/raw/pubmed",
         write_jsonl(rows, target)
         processed_paths.append(target)
 
-    rows: list[dict] = []
-    for path in processed_paths:
-        rows.extend(read_jsonl(path))
-    assert rows, "no usable abstracts — check the PubMed fields / min_chars"
+    total = count_lines(processed_paths)
+    assert total, "no usable abstracts — check the PubMed fields / min_chars"
 
-    splits = split_rows(rows, split, seed=seed)
-    for name, split_rows_ in splits.items():
-        write_jsonl(split_rows_, out_dir / f"{name}.jsonl")
+    if total > 200_000:
+        print(f"[cpt_prep] streaming {total} rows to disk (low-memory path)")
+        streamed = stream_split(processed_paths, out_dir, split, seed)
+        row_counts, token_counts = streamed["rows"], streamed["tokens"]
+        total_tokens = sum(token_counts.values())
+    else:
+        rows: list[dict] = []
+        for path in processed_paths:
+            rows.extend(read_jsonl(path))
+        splits = split_rows(rows, split, seed=seed)
+        for name, split_rows_ in splits.items():
+            write_jsonl(split_rows_, out_dir / f"{name}.jsonl")
+        row_counts = {name: len(part) for name, part in splits.items()}
+        token_counts = {name: sum(r["n_tokens"] for r in part)
+                        for name, part in splits.items()}
+        total_tokens = sum(r["n_tokens"] for r in rows)
 
     stats = {
         "raw_shards": len(raw_shards),
-        "rows": {name: len(part) for name, part in splits.items()},
-        "tokens": {name: sum(r["n_tokens"] for r in part)
-                   for name, part in splits.items()},
-        "mean_tokens": (sum(r["n_tokens"] for r in rows) / len(rows)) if rows else 0,
+        "rows": row_counts,
+        "tokens": token_counts,
+        "mean_tokens": total_tokens / total if total else 0,
         "min_chars": min_chars,
         "split": list(split),
         "seed": seed,

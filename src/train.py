@@ -194,7 +194,7 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
             push_in_background(push_folder, str(ckpt), repo)
 
     bar = hour_budget_bar(max_hours, desc=f"SFT budget {max_hours:.2f}h")
-    args = TrainingArguments(
+    args_kwargs = dict(
         output_dir=str(runs_dir),
         num_train_epochs=float(tcfg.get("epochs", 2)),
         per_device_train_batch_size=per_device,
@@ -202,7 +202,6 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         learning_rate=float(tcfg.get("lr", 2e-4)),
         lr_scheduler_type=tcfg.get("scheduler", "cosine"),
         warmup_ratio=float(tcfg.get("warmup_ratio", 0.03)),
-        eval_strategy="steps",
         eval_steps=int(tcfg.get("eval_steps", 100)),
         logging_steps=10,
         save_strategy="no",
@@ -215,6 +214,10 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         ddp_find_unused_parameters=False,
         seed=seed,
     )
+    try:  # transformers renamed evaluation_strategy -> eval_strategy
+        args = TrainingArguments(**args_kwargs, eval_strategy="steps")
+    except TypeError:
+        args = TrainingArguments(**args_kwargs, evaluation_strategy="steps")
     trainer = Trainer(
         model=model, args=args, train_dataset=ds_train, eval_dataset=val1,
         data_collator=DataCollatorForSeq2Seq(tok, padding=True),
@@ -231,8 +234,8 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     test2_m = trainer.evaluate(eval_dataset=test2, metric_key_prefix="task2")
 
     output = cfg.get("output", "adapters/slm-health")
-    model.save_pretrained(output)
     if trainer.is_world_process_zero():
+        model.save_pretrained(output)
         merge_adapter_to_fp16(base_name, output, "merged_model")
         if api is not None and pcfg.get("HF_REPO_model"):
             push_folder("merged_model", pcfg["HF_REPO_model"])
@@ -262,7 +265,8 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         mix=mix_stats, library_versions=library_versions(),
         hours_trained=round(hours, 3),
     )
-    write_json("results/train_log.json", payload)
+    if trainer.is_world_process_zero():
+        write_json("results/train_log.json", payload)
     print(f"[sft] done in {hours:.2f}h — {json.dumps(payload)}")
     return payload
 

@@ -12,17 +12,25 @@ The full plan is in [`plan/plan.md`](plan/plan.md); the file-by-file spec is
 
 ## Status
 
-Phase 0 scaffolding. Shared library + configs + tests are in place; data scripts and
-training scripts are being added. See `notepad.md` for the running state.
+All source files from `plan/code.md` are implemented. The CPU-only dev box runs
+**127 unit tests** (synthetic fixtures, no network, no model loads); GPU scripts are
+written with lazy heavy imports and have not been executed here. Execution order and
+the only remaining work (data downloads, teacher/CPT/SFT runs, human audit) are tracked
+in `notepad.md` and `LEDGER.md`.
 
 ## Repo layout
 
 ```
 src/
   slm_health/        shared, torch-free helpers (prompts, metrics, validators,
-                     confidence, phases, hf auth, push, progress, distributed)
-  <scripts>          download_data, prep_task1, prep_task2, train, pipeline, evals...
-configs/             one YAML per experiment
+                     confidence, phases, hf auth, push, progress, distributed,
+                     models, training)
+  <scripts>          download_data, prep_task1, prep_task2, build_task1_mix,
+                     cpt_prep/cpt_train/cpt_eval/cpt_pipeline, train, pipeline,
+                     eval_task1, eval_task2, safety_test, efficiency_report,
+                     contamination_check, confidence, cpt_ablation, publish
+demo.py              offline demo (repo root, as the brief names it)
+configs/             one YAML per experiment (SFT, CPT, ablation A/B, data)
 data/                raw (git-ignored) + frozen eval set (committed)
 tests/               CPU-only unit tests, synthetic fixtures, no network
 AGENT.md             working agreement for agents
@@ -37,16 +45,33 @@ LEDGER.md            data provenance
 uv venv .venv --python python3
 uv pip install --python .venv/bin/python pytest pyyaml
 
-.venv/bin/python -m pytest tests -q
+.venv/bin/python -m pytest tests -q          # 127 passed, <1 s
 ```
 
-Heavy work runs on a GPU box (Kaggle T4×2). There:
+Heavy work runs on a GPU box (Kaggle T4×2). Order matters:
 
 ```bash
 pip install -r requirements.txt
-python -m src.download_data            # add --with-cpt for the CPT corpus
-python -m src.prep_task1 --config configs/data_task1.yaml
-python -m src.pipeline --config configs/train_qlora.yaml --dry-run
+python -m src.smoke_test                              # GPU + bitsandbytes + Qwen load
+python -m src.download_data                           # add --with-cpt for CPT corpus
+python -m src.pipeline --config configs/train_qlora.yaml --no-hf --dry-run  # plan only
+
+# SFT data -> mix -> model -> evals (resumable)
+python -m src.pipeline --config configs/train_qlora.yaml
+
+# optional CPT A/B (first run with the base, then with models/slm_med)
+python -m src.cpt_pipeline --config configs/cpt.yaml
+python -m src.cpt_ablation
+
+# publish only after every measurement exists (publish gate enforces it)
+python -m src.publish --config configs/train_qlora.yaml
+```
+
+Offline demo (no network calls by default):
+
+```bash
+python -m demo --task1 "elevated pt was noted" --abbr PT
+python -m demo --task2 "Take Metformin 500 mg PO BID. Return if chest pain."
 ```
 
 ## Rules that are not negotiable

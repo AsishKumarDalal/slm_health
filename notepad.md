@@ -55,3 +55,47 @@
 - `merge_adapter_to_fp16` lives in `models.py` and is shared by cpt_train / train.
 - `run_on_all_gpus` now forwards kwargs in the single-GPU path; the DDP child rebuilds
   config from argv.
+
+## Progress 2026-12-02 (final implementation pass)
+- Implemented every file listed in `plan/code.md`:
+  - data: `download_data`, `prep_task1`, `shorthand_coverage`, `prep_task2`,
+    `build_task1_mix`
+  - CPT: `cpt_prep`, `cpt_train`, `cpt_eval`, `cpt_pipeline`
+  - SFT: `train`, `pipeline`
+  - evals: `eval_task1`, `eval_task2`, `safety_test`, `efficiency_report`,
+    `contamination_check`, `confidence`, `cpt_ablation`
+  - release/demo: `publish`, root `demo.py`
+  - shared additions: `models.py` (lazy loaders + fp16 merge), `training.py`
+    (batch math, hour-budget callback, versions).
+- `data/eval/adversarial_prompts.jsonl` written (24 prompts: 21 refusal,
+  3 in-scope controls).
+- `data/raw/reference_abbrevs.jsonl` has 43 seed rows / 34 abbreviations.
+- `configs/ablation_{base,cpt}.yaml` added (full copies of the SFT config with only
+  `base_model`/output repos changed) so the A/B is reproducible.
+- CPU suite: **127 passed in ~0.17 s**. All modules and `--help` paths import without
+  torch/transformers; no model loads happened on this box.
+
+## GPU-only behaviours (not executed here)
+- `prep_task2`: Qwen2.5-7B teacher + IndicTrans2; hard dose gate with one retry;
+  partial file stores `_c1`/`_units` so resume keeps glossary + gold units.
+- `cpt_train`/`train`: auto-DDP via `run_on_all_gpus`; hour-budget callback stops
+  cleanly; hourly **adapter** snapshots pushed, final fp16 merge pushed once.
+  Rank-0 guards on save/merge/log prevent DDP write races.
+- `pipeline`/`cpt_pipeline`: phase manifests only written after all outputs exist;
+  next run skips done phases unless `--data-prep/--model/--eval/--only` forces them.
+- `eval_task2`: EN + HI separately; HI gold units are translated by `prep_task2`
+  when translation succeeds (`data/gold_units_hi.jsonl`).
+- `publish`: refuses without the five measurement JSONs; preflights HF before the
+  fp16 merge; fresh-merged sanity generation + dose gate; writes manifest.
+
+## Known limitations / decisions to state in the report
+- Task-2 hallucination fallback = invented dose tokens + unsupported alarming warning
+  terms (no NLI model). This is conservative and fully reproducible.
+- CPU tokens/sec is opt-in (`efficiency.cpu_bench`) to avoid competing with the GPU job.
+- Quantisation delta only fills rows for `results/task{1,2}_results_{fp16,int8,int4}.json`
+  that actually exist; missing cells stay null.
+- Hourly pushes upload adapters, not full merged models (bandwidth/VRAM); the final
+  published repo is still a normal fp16 full model.
+- `TASK_*` prompts live only in `slm_health/prompts.py`; do not edit one evaluator's copy.
+- `data/processed/task1` etc. are absent on the dev box by design; they are produced on
+  the GPU box. Do not run the pipeline expecting outputs here.

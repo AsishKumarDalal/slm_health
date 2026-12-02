@@ -149,7 +149,7 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
             push_seconds.append(round(time.monotonic() - t0, 1))
 
     bar = hour_budget_bar(max_hours, desc=f"CPT budget {max_hours:.2f}h")
-    args = TrainingArguments(
+    args_kwargs = dict(
         output_dir=str(runs_dir),
         num_train_epochs=float(tcfg.get("epochs", 1)),
         per_device_train_batch_size=per_device,
@@ -157,7 +157,6 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         learning_rate=float(tcfg.get("lr", 1e-4)),
         lr_scheduler_type=tcfg.get("scheduler", "cosine"),
         warmup_ratio=float(tcfg.get("warmup_ratio", 0.03)),
-        eval_strategy="steps",
         eval_steps=int(tcfg.get("eval_steps", 200)),
         logging_steps=10,
         save_strategy="no",
@@ -170,6 +169,10 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         ddp_find_unused_parameters=False,
         seed=seed,
     )
+    try:  # transformers renamed evaluation_strategy -> eval_strategy
+        args = TrainingArguments(**args_kwargs, eval_strategy="steps")
+    except TypeError:
+        args = TrainingArguments(**args_kwargs, evaluation_strategy="steps")
     trainer = Trainer(
         model=model, args=args,
         train_dataset=train_ds, eval_dataset=val_ds,
@@ -182,9 +185,9 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     bar.close()
 
     adapter_dir = runs_dir / "final_adapter"
-    model.save_pretrained(str(adapter_dir))
     final_dir = "models/slm_med"
     if trainer.is_world_process_zero():
+        model.save_pretrained(str(adapter_dir))
         merge_adapter_to_fp16(base_name, str(adapter_dir), final_dir)
         if api is not None and cfg.get("HF_REPO"):
             push_folder(final_dir, cfg["HF_REPO"])
@@ -203,7 +206,8 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         clean_repo=clean_repo, hf_repo=cfg.get("HF_REPO") if api else None,
         final_model_dir=final_dir,
     )
-    write_json("results/cpt_log.json", payload)
+    if trainer.is_world_process_zero():
+        write_json("results/cpt_log.json", payload)
     print(f"[cpt] done: {json_dumps(payload)}")
     return payload
 

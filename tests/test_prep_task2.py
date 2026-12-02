@@ -139,3 +139,11 @@ def test_build_dry_run(tmp_path):
     assert stats["raw_rows"] == 2
     assert stats["dropped"]["not_instruction_bearing"] == 1
     assert not (tmp_path / "out").exists()
+
+
+def test_split_train_valid_test_three_way():
+    rows = [{"id": f"mt_{i}"} for i in range(1000)]
+    train, valid, test = p.split_train_valid_test(rows, 0.05, 0.05)
+    assert len(train) + len(valid) + len(test) == 1000
+    assert 0 < len(valid) < 100 and 0 < len(test) < 100
+    assert not ({r["id"] for r in train} & {r["id"] for r in valid})

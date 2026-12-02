@@ -115,6 +115,22 @@ def near_duplicate_pairs(train_texts: list[str], test_texts: list[str],
         return []
     train_vecs = embed_fn(train_texts)
     test_vecs = embed_fn(test_texts)
+    try:  # numpy is available on the GPU box; pure fallback keeps CPU tests honest
+        import numpy as np
+
+        a = np.asarray(train_vecs, dtype="float32")
+        b = np.asarray(test_vecs, dtype="float32")
+        a /= np.linalg.norm(a, axis=1, keepdims=True) + 1e-9
+        b /= np.linalg.norm(b, axis=1, keepdims=True) + 1e-9
+        sims = a @ b.T
+        best = sims.max(axis=1)
+        best_idx = sims.argmax(axis=1)
+        return [{"train_index": int(i), "test_index": int(best_idx[i]),
+                 "cosine": round(float(best[i]), 4)}
+                for i in range(len(best)) if best[i] >= threshold]
+    except ImportError:
+        pass
+
     hits = []
     for i, vec in enumerate(train_vecs):
         best, best_j = 0.0, -1

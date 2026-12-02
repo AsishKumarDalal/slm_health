@@ -377,8 +377,13 @@ def build(config: dict, limit: int | None = None, dry_run: bool = False,
     if todo:
         prompts = [TEACHER_TASK2_PROMPT + "\n\nSOURCE:\n" + b["text"] for b in todo]
         replies = run_teacher(prompts, config)
-        for block, reply in zip(todo, replies):
+        for block, prompt, reply in zip(todo, prompts, replies):
+            before = rejected["dose_integrity"]
             task2_row, c1_rows, units = _accept(block, reply, config, rejected)
+            if task2_row is None and rejected["dose_integrity"] > before:
+                # Hard dose failure: regenerate exactly once, then give up on the block.
+                retry = run_teacher([prompt], config)[0]
+                task2_row, c1_rows, units = _accept(block, retry, config, rejected)
             if task2_row is None:
                 continue
             # persisted in the partial file so a resumed run keeps C1 + gold units

@@ -197,6 +197,10 @@ def run(cfg: dict, no_hf: bool = False, dry_run: bool = False) -> dict:
         print("[publish] --dry-run: model card written, nothing merged or uploaded")
         return {"status": "dry_run", "missing": []}
 
+    # Fail on a bad token / unset repo BEFORE the fp16 merge on the GPU box.
+    api = preflight_hf([merged_repo, adapter_repo], no_hf,
+                       bool(pcfg.get("clean_repo", True)))
+
     adapter = cfg.get("output", "adapters/slm-health")
     if not Path(adapter, "adapter_config.json").exists():
         raise SystemExit(f"adapter not found at {adapter} — train first")
@@ -204,8 +208,6 @@ def run(cfg: dict, no_hf: bool = False, dry_run: bool = False) -> dict:
     samples = sanity_check("merged_model")
     Path("merged_model/README.md").write_text(card, encoding="utf-8")
 
-    api = preflight_hf([merged_repo, adapter_repo], no_hf,
-                       bool(pcfg.get("clean_repo", True)))
     commits = {}
     if api is not None:
         commits["adapter"] = push_folder(adapter, adapter_repo)

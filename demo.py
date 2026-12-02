@@ -38,13 +38,24 @@ def route_task(text: str, flag: str | None = None) -> str:
 
 
 def known_abbreviations(path: str | Path = KNOWN_ABBR_PATH) -> set[str]:
+    names: set[str] = set()
     path = Path(path)
-    if not path.exists():
-        return set()
-    try:
-        return set(json.loads(path.read_text(encoding="utf-8")))
-    except json.JSONDecodeError:
-        return set()
+    if path.exists():
+        try:
+            names.update(json.loads(path.read_text(encoding="utf-8")))
+        except json.JSONDecodeError:
+            pass
+    seeds = Path("data/raw/reference_abbrevs.jsonl")
+    if seeds.exists():
+        for line in seeds.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                names.add(json.loads(line)["abbr"])
+            except (json.JSONDecodeError, KeyError):
+                continue
+    return names
 
 
 def detect_abbr(text: str, known: set[str] | None = None) -> str | None:

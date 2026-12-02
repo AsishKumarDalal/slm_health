@@ -1,7 +1,8 @@
 # AGENT.md — working agreement
 
 ## The machine
-CPU-only dev box: 12 vCPU, ~6 GB RAM, Python 3.14, **no CUDA, no torch, no textstat**.
+CPU-only dev box: 12 vCPU, ~6 GB RAM, system Python 3.14, project `.venv` Python 3.12,
+**no CUDA, no torch, no textstat**.
 Code is written, reviewed and unit-tested here. Models are **never** loaded here.
 Heavy work (downloads, teacher calls, QLoRA/CPT, model evals) runs on Kaggle/Colab.
 

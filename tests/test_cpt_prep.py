@@ -64,3 +64,18 @@ def test_build_without_raw_shards_exits(tmp_path):
     import pytest
     with pytest.raises(SystemExit, match="download_data"):
         c.build(tmp_path / "missing", tmp_path / "out")
+
+
+def test_stream_split_writes_three_splits(tmp_path):
+    rows = [{"text": f"t{i}", "pmid": i, "n_tokens": 2} for i in range(1000)]
+    paths = []
+    for i in range(2):
+        path = tmp_path / f"part{i}.jsonl"
+        path.write_text("\n".join(json.dumps(r) for r in rows[i * 500:(i + 1) * 500]) + "\n")
+        paths.append(path)
+    out = tmp_path / "out"
+    stats = c.stream_split(paths, out, (0.98, 0.01, 0.01), seed=42)
+    assert sum(stats["rows"].values()) == 1000
+    assert sum(stats["tokens"].values()) == 2000
+    for name in ("train", "val", "test"):
+        assert (out / f"{name}.jsonl").exists()

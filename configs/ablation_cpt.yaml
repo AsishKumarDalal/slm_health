@@ -1,0 +1,42 @@
+# QLoRA SFT — ONE multi-task adapter (per the brief).
+base_model: models/slm_med
+quantization:
+  load_in_4bit: true
+  quant_type: nf4
+  double_quant: true
+  compute: fp16
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules: all-linear
+training:
+  lr: 2.0e-4
+  scheduler: cosine
+  warmup_ratio: 0.03
+  epochs: 2
+  per_device_batch: 2
+  grad_accum: 4        # 2 GPUs: 2x4x2 = 16; the script doubles to 8 on 1 GPU
+  max_length: 2048
+  seed: 42
+  eval_steps: 100
+  save_steps: 50
+  save_total_limit: 2
+data:
+  task1: data/processed/task1/train.jsonl
+  task2: data/processed/task2/train.jsonl
+  task1_token_share: 0.5
+  task1_val: data/processed/task1/val.jsonl
+  task1_test: data/processed/task1/test.jsonl
+  task2_val: data/processed/task2/val.jsonl
+  task2_test: data/processed/task2/test.jsonl
+output: adapters/slm-health-cpt
+pipeline:
+  HF_REPO_model: you/slm-health-cpt
+  HF_REPO_ADAPTERS: you/slm-health-cpt-adapter
+  push_every_hours: 1
+  max_hours: 11.0
+  clean_repo: true
+# operating point printed by demo.py; filled from results/confidence.json when available
+confidence:
+  threshold: 0.0
