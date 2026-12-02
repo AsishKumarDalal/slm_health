@@ -20,7 +20,7 @@ from pathlib import Path
 from src.slm_health.confidence import mean_answer_logprob
 from src.slm_health.data_utils import load_yaml
 from src.slm_health.prompts import (
-    REFUSAL_MESSAGE, TASK1_SYSTEM, TASK2_SYSTEM, task1_messages, task2_messages,
+    REFUSAL_MESSAGE, task1_messages, task2_messages,
 )
 from src.slm_health.validators import dose_integrity, is_out_of_scope
 

@@ -196,9 +196,10 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
             fig.savefig(runs_dir / "loss_curve.png", dpi=120)
     peak = torch.cuda.max_memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0
 
+    train_loss = next((h.get("loss") for h in reversed(trainer.state.log_history)
+                       if "loss" in h), None)
     payload = cpt_log_payload(
-        status="done", train_loss=trainer.state.log_history[-1].get("loss")
-        if trainer.state.log_history else None,
+        status="done", train_loss=train_loss,
         val_loss=final_metrics.get("eval_loss"), hours_trained=hours,
         steps=int(trainer.state.global_step), n_gpus=n_gpus,
         eff_batch=effective_batch(per_device, int(tcfg.get("grad_accum", 4)), n_gpus),

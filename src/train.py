@@ -225,6 +225,7 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     )
     trainer.train()
     hours = (time.monotonic() - start) / 3600.0
+    peak = torch.cuda.max_memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0
     bar.close()
 
     # Validation first (checkpoint choice), test exactly once afterwards.
@@ -240,7 +241,6 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         if api is not None and pcfg.get("HF_REPO_model"):
             push_folder("merged_model", pcfg["HF_REPO_model"])
 
-    peak = torch.cuda.max_memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0
     train_loss = next((h.get("loss") for h in reversed(trainer.state.log_history)
                        if "loss" in h), None)
     val1_loss = val1_m.get("task1_eval_loss")
@@ -249,9 +249,9 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     test1_loss = test1_m.get("task1_eval_loss")
     test2_loss = test2_m.get("task2_eval_loss")
     test_loss = ((test1_loss or 0) + (test2_loss or 0)) / 2 if (test1_loss or test2_loss) else None
-    tokens_per_sec = (trainer.state.global_step *
-                      effective_batch(per_device, int(tcfg.get("grad_accum", 4)), n_gpus)
-                      / max(1.0, hours * 3600))
+    total_train_tokens = sum(len(row["input_ids"]) for row in ds_train)
+    tokens_per_sec = (total_train_tokens * float(tcfg.get("epochs", 2)) /
+                      max(1.0, hours * 3600))
     payload = train_log_payload(
         train_loss=train_loss, val_loss=val_loss, test_loss=test_loss,
         val_loss_task1=val1_loss, val_loss_task2=val2_loss,

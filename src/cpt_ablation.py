@@ -14,7 +14,6 @@ does not drop.
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
 from src.slm_health.data_utils import load_yaml, read_json

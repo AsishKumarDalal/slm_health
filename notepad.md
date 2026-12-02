@@ -99,3 +99,17 @@
 - `TASK_*` prompts live only in `slm_health/prompts.py`; do not edit one evaluator's copy.
 - `data/processed/task1` etc. are absent on the dev box by design; they are produced on
   the GPU box. Do not run the pipeline expecting outputs here.
+
+## Progress 2026-12-02 (post-review hardening)
+- `prep_task2` now translates every split + gold units in ONE IndicTrans2 load
+  (previously reloaded the model per split; too slow on Kaggle). Optional
+  `IndicTransProcessor` used when installed; direct tokenizer fallback otherwise.
+- Added compatibility helpers named in `plan/code.md`: `metrics.semantic_match`,
+  `metrics.fkgl/smog/flesch_reading_ease`, `prompts.TASK1_TEMPLATE`,
+  `push.checkpoint_then_push`.
+- Fixed DDP write races (rank-0 saves/logs), `eval_strategy` version fallback,
+  CPT train-loss extraction, and SFT tokens/sec (actual train tokens, not steps).
+- `cpt_prep` streams >200k rows straight to split files to avoid holding the
+  2.4M-abstract corpus in RAM; small fixtures still use `split_rows`.
+- `configs/ablation_{base,cpt}.yaml` are complete runnable SFT configs (only base
+  model/output/repos differ).

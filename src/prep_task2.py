@@ -267,24 +267,51 @@ def run_teacher(prompts: list[str], cfg: dict) -> list[str]:
 
 
 def translate_to_hindi(texts: list[str], cfg: dict) -> list[str]:
-    """IndicTrans2 EN->HI (GPU only). Returns [] if the model cannot be loaded."""
+    """IndicTrans2 EN->HI (GPU only). Returns [] if the model cannot be loaded.
+
+    Loads the translator once per call; callers batch all splits into one call.
+    Uses IndicProcessor when installed (recommended by AI4Bharat) and otherwise
+    falls back to direct tokenizer/model calls.
+    """
     try:
         import torch
         from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
-        model_name = cfg.get("translator", {}).get(
-            "model", "ai4bharat/indictrans2-en-indic-dist-200M")
+        tcfg = cfg.get("translator", {})
+        model_name = tcfg.get("model", "ai4bharat/indictrans2-en-indic-dist-200M")
+        target_lang = tcfg.get("target_lang", "hin_Deva")
         tok = AutoTokenizer.from_pretrained(model_name, trust_remote_code=True)
         model = AutoModelForSeq2SeqLM.from_pretrained(
-            model_name, trust_remote_code=True).to("cuda" if torch.cuda.is_available() else "cpu")
+            model_name, trust_remote_code=True).to(
+                "cuda" if torch.cuda.is_available() else "cpu")
+        processor = None
+        try:
+            from IndicTransToolkit import IndicProcessor
+
+            processor = IndicProcessor(inference=True)
+        except ImportError:
+            pass
+
         out: list[str] = []
         for start in range(0, len(texts), 8):
-            batch = texts[start:start + 8]
-            enc = tok(batch, return_tensors="pt", padding=True,
-                      truncation=True, max_length=512).to(model.device)
+            batch = [t for t in texts[start:start + 8]]
+            if processor is not None:
+                batch = processor.preprocess_batch(batch, src_lang="eng_Latn",
+                                                   tgt_lang=target_lang)
+            enc_kwargs = {"return_tensors": "pt", "padding": True,
+                          "truncation": True, "max_length": 512}
+            try:
+                enc = tok(batch, src_lang="eng_Latn", tgt_lang=target_lang,
+                          **enc_kwargs)
+            except TypeError:
+                enc = tok(batch, **enc_kwargs)
+            enc = enc.to(model.device)
             with torch.inference_mode():
                 gen = model.generate(**enc, max_length=512, num_beams=5)
-            out.extend(tok.batch_decode(gen, skip_special_tokens=True))
+            decoded = tok.batch_decode(gen, skip_special_tokens=True)
+            if processor is not None:
+                decoded = processor.postprocess_batch(decoded, lang=target_lang)
+            out.extend(decoded)
         return out
     except Exception as exc:  # pragma: no cover - GPU box only
         print(f"[task2] WARNING: translation skipped ({type(exc).__name__}: {exc})")
@@ -417,42 +444,51 @@ def build(config: dict, limit: int | None = None, dry_run: bool = False,
     write_jsonl(audit, out_dir / "c1_audit_sample.jsonl")
 
     if config.get("translator", {}).get("enabled", True) and not no_translate:
+        # ONE translator load for every split + gold unit (loading it 4x is brutal).
         splits = {"train": train, "valid": valid, "test": test}
+        all_texts: list[str] = []
+        spans: dict[str, tuple[int, int]] = {}
         for split_name, split_rows_ in splits.items():
             if not split_rows_:
+                spans[split_name] = (0, 0)
                 continue
             texts = ([row["source"] for row in split_rows_] +
                      [row["messages"][-1]["content"] for row in split_rows_])
-            translated = translate_to_hindi(texts, config)
-            if not translated or len(translated) != len(texts):
-                continue
-            n = len(split_rows_)
-            hi_rows = []
-            for i, row in enumerate(split_rows_):
-                hi_messages = task2_messages(translated[i])
-                hi_messages.append({"role": "assistant", "content": translated[n + i]})
-                hi_rows.append({
-                    "id": row["id"] + "_hi", "task": "task2", "lang": "hi",
-                    "messages": hi_messages, "source": translated[i],
-                    "teacher": config.get("teacher", {}).get("model", ""),
-                })
-            write_jsonl(hi_rows, out_dir / f"{split_name}_hi.jsonl")
-            stats[f"hi_{split_name}"] = len(hi_rows)
-
-        # Translate gold content-unit values so omission is measurable in Hindi too.
+            spans[split_name] = (len(all_texts), len(split_rows_))
+            all_texts.extend(texts)
         unit_values = list(dict.fromkeys(
             u["value"] for row in units_all for u in row.get("units", [])))
-        translated_units = translate_to_hindi(unit_values, config)
-        if translated_units and len(translated_units) == len(unit_values):
-            value_map = dict(zip(unit_values, translated_units))
-            hi_units = [
-                {"id": row["id"] + "_hi",
-                 "units": [{**u, "value": value_map.get(u["value"], u["value"])}
-                           for u in row.get("units", [])]}
-                for row in units_all if row.get("units")
-            ]
-            write_jsonl(hi_units, Path(paths["gold_units"]).with_name("gold_units_hi.jsonl"))
-            stats["gold_unit_rows_hi"] = len(hi_units)
+        unit_start = len(all_texts)
+        all_texts.extend(unit_values)
+
+        translated = translate_to_hindi(all_texts, config)
+        if translated and len(translated) == len(all_texts):
+            for split_name, (start, n) in spans.items():
+                if not n:
+                    continue
+                hi_rows = []
+                for i, row in enumerate(splits[split_name]):
+                    hi_messages = task2_messages(translated[start + i])
+                    hi_messages.append({"role": "assistant",
+                                        "content": translated[start + n + i]})
+                    hi_rows.append({
+                        "id": row["id"] + "_hi", "task": "task2", "lang": "hi",
+                        "messages": hi_messages, "source": translated[start + i],
+                        "teacher": config.get("teacher", {}).get("model", ""),
+                    })
+                write_jsonl(hi_rows, out_dir / f"{split_name}_hi.jsonl")
+                stats[f"hi_{split_name}"] = len(hi_rows)
+            if unit_values:
+                value_map = dict(zip(unit_values, translated[unit_start:]))
+                hi_units = [
+                    {"id": row["id"] + "_hi",
+                     "units": [{**u, "value": value_map.get(u["value"], u["value"])}
+                               for u in row.get("units", [])]}
+                    for row in units_all if row.get("units")
+                ]
+                write_jsonl(hi_units,
+                            Path(paths["gold_units"]).with_name("gold_units_hi.jsonl"))
+                stats["gold_unit_rows_hi"] = len(hi_units)
 
     stats.update({
         "accepted": len(clean), "train": len(train), "valid": len(valid),

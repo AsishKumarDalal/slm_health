@@ -22,7 +22,6 @@ from src.slm_health.data_utils import load_yaml, read_json, write_json
 from src.slm_health.models import load_model, load_tokenizer, merge_adapter_to_fp16
 from src.slm_health.push import preflight_hf, push_folder
 from src.slm_health.validators import dose_integrity
-from src.slm_health.data_utils import write_jsonl  # noqa: F401  (kept for future manifests)
 from src.slm_health.prompts import task1_messages, task2_messages
 
 RESULTS = Path("results")
@@ -62,14 +61,16 @@ def model_card(base_model: str, *, task1: dict | None, task2: dict | None,
         f"→ {str(f.get('reply', ''))[:300]}"
         for f in failures[:8]) or "- none in the 24-prompt suite"
 
+    cpt_ran = bool(ablation) and "SKIP" not in ablation[:200]
+    datasets = ["  - McGill-NLP/medal", "  - harishnair04/mtsamples"]
+    if cpt_ran:
+        datasets.append("  - slinusc/PubMedAbstractsSubset")
     lines = [
         "---",
         "license: apache-2.0",
         f"base_model: {base_model}",
         "datasets:",
-        "  - McGill-NLP/medal",
-        "  - harishnair04/mtsamples",
-        "  - slinusc/PubMedAbstractsSubset",
+        *datasets,
         "pipeline_tag: text-generation",
         "---",
         "",

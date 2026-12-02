@@ -98,6 +98,13 @@ def append_readme_row(repo_id: str, row: str, header: str | None = None,
                     repo_id=repo_id)
 
 
+def checkpoint_then_push(save_fn: Callable, local_dir: str, repo_id: str,
+                         *args, api=None, **kwargs):
+    """Small shared wrapper: save locally first, then upload (never the reverse)."""
+    save_fn(local_dir, *args, **kwargs)
+    return push_folder(local_dir, repo_id, api=api)
+
+
 def push_in_background(fn: Callable, *args, **kwargs) -> threading.Thread:
     """Run an upload in a daemon thread so training keeps going."""
     thread = threading.Thread(target=fn, args=args, kwargs=kwargs, daemon=True)

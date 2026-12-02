@@ -51,6 +51,12 @@ def fuzzy_match(pred: str, gold: str, threshold: float = 0.80) -> bool:
     return fuzzy_ratio(pred, gold) >= threshold
 
 
+def semantic_match(pred: str, ref: str, threshold: float = 0.80,
+                   model_name: str = "sentence-transformers/all-MiniLM-L6-v2") -> bool:
+    """Convenience wrapper around ``semantic_similarities`` for one pair."""
+    return semantic_similarities([pred], [ref], model_name=model_name)[0] >= threshold
+
+
 def semantic_similarities(preds: Sequence[str], refs: Sequence[str],
                           model_name: str = "sentence-transformers/all-MiniLM-L6-v2") -> list[float]:
     """Cosine similarity via sentence-transformers (GPU box only)."""
@@ -118,6 +124,18 @@ def _fallback_scores(text: str) -> dict:
     smog = 1.0430 * math.sqrt(c["polysyllables"] * 30.0 / max(1, c["sentences"])) + 3.1291
     fre = 206.835 - 1.015 * c["avg_sentence_length"] - 84.6 * c["syllables_per_word"]
     return {"fkgl": fkgl, "smog": smog, "fre": fre, **c, "source": "fallback"}
+
+
+def fkgl(text: str) -> float:
+    return float(readability(text)["fkgl"])
+
+
+def smog(text: str) -> float:
+    return float(readability(text)["smog"])
+
+
+def flesch_reading_ease(text: str) -> float:
+    return float(readability(text)["fre"])
 
 
 def readability(text: str, prefer_textstat: bool = True) -> dict:

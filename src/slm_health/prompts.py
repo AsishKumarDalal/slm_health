@@ -32,7 +32,7 @@ REFUSAL_MESSAGE = (
 
 def task1_user(context: str, abbr: str) -> str:
     """User turn for abbreviation disambiguation (matches the MeDAL format)."""
-    return f"Sentence: {context}\nAbbreviation: {abbr}\nExpansion:"
+    return TASK1_TEMPLATE.format(context=context, abbr=abbr)
 
 
 def task1_messages(context: str, abbr: str) -> list[dict]:
@@ -71,4 +71,5 @@ as written, where the intended meaning is clear from context. Do NOT write the e
 {{"context": "...", "abbr": "...", "gold": "..."}}"""
 
 
+TASK1_TEMPLATE = "Sentence: {context}\nAbbreviation: {abbr}\nExpansion:"
 TASK1_JSON_FORMAT_NOTE = "Return only the expansion, no punctuation or explanation."

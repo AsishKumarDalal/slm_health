@@ -16,7 +16,7 @@ from pathlib import Path
 
 from src.slm_health.data_utils import load_yaml, read_jsonl, write_json
 from src.slm_health.metrics import (
-    exact_match, fuzzy_match, fuzzy_ratio, normalise_answer, semantic_similarities,
+    exact_match, fuzzy_match, fuzzy_ratio, semantic_similarities,
 )
 from src.slm_health.models import load_model, load_tokenizer
 from src.slm_health.prompts import task1_messages
