@@ -211,9 +211,9 @@ def download_pubmed(raw_dir: str | Path, force: bool = False, loader=None) -> di
         def rows_iter() -> Iterator[dict]:
             for row in dataset:
                 yield {
-                    "title": row.get("title") or "",
-                    "abstract": row.get("abstract") or "",
-                    "PMID": row.get("PMID"),
+                    "title": row.get("title") or row.get("Title") or "",
+                    "abstract": row.get("abstract") or row.get("Abstract") or "",
+                    "PMID": row.get("PMID") or row.get("pmid"),
                 }
 
         shards = write_jsonl_shards(rows_iter(), out, PUBMED_SHARD_SIZE)

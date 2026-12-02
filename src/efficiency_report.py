@@ -136,9 +136,9 @@ def _measure_gpu(cfg: dict) -> dict:
     items = read_jsonl("data/eval/indian_100.jsonl")[:1]
     context, abbr = "", "OD"
     if items:
-        content = items[0]["messages"][1]["content"]
-        context = content.split("Sentence: ", 1)[1].split("\nAbbreviation:", 1)[0]
-        abbr = items[0]["abbr"]
+        from src.eval_task1 import fields as task1_fields
+
+        context, abbr, _, _ = task1_fields(items[0])
     prompt = tok.apply_chat_template(task1_messages(context, abbr),
                                      tokenize=False, add_generation_prompt=True)
     enc = tok(prompt, return_tensors="pt").to(model.device)

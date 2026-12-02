@@ -167,7 +167,12 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     test1 = _dataset(read_jsonl(cfg["data"]["task1_test"]), tok, max_length)
     test2 = _dataset(read_jsonl(cfg["data"]["task2_test"]), tok, max_length)
 
-    model = load_model(base_name, load_in_4bit=True, compute="fp16")
+    qcfg = cfg.get("quantization", {})
+    model = load_model(
+        base_name, load_in_4bit=bool(qcfg.get("load_in_4bit", True)),
+        quant_type=str(qcfg.get("quant_type", "nf4")),
+        double_quant=bool(qcfg.get("double_quant", True)),
+        compute=str(qcfg.get("compute", "fp16")))
     model = prepare_model_for_kbit_training(model)
     model = get_peft_model(model, LoraConfig(
         r=int(lcfg.get("r", 16)), lora_alpha=int(lcfg.get("alpha", 32)),
