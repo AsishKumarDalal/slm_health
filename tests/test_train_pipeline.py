@@ -99,4 +99,94 @@ def test_pipeline_phase_names_and_stages():
     ]
     assert [p.stage for p in phases] == ["data", "data", "data", "model",
                                          "eval", "eval", "eval", "eval", "eval"]
+    assert phases[1].external_inputs == []
     assert Path("data/eval/indian_100.jsonl") in phases[2].external_inputs
+
+
+def _pipeline_cfgs(tmp_path):
+    cfg = {"output": str(tmp_path / "adapter"),
+           "data": {"task1_val": str(tmp_path / "t1v.jsonl"),
+                    "task2_val": str(tmp_path / "t2v.jsonl")},
+           "pipeline": {"HF_REPO_model": "me/model",
+                        "HF_REPO_ADAPTERS": "me/adapter"}}
+    raw1 = tmp_path / "raw" / "medal"
+    cfg1 = {"seed": 42, "paths": {
+        "raw_train": str(raw1 / "train.csv"),
+        "raw_valid": str(raw1 / "valid.csv"),
+        "raw_test": str(raw1 / "test.csv"),
+        "out_dir": str(tmp_path / "task1"),
+        "eval_dir": str(tmp_path / "eval"),
+    }}
+    raw2 = tmp_path / "raw" / "mtsamples" / "mtsamples.csv"
+    cfg2 = {"paths": {
+        "raw": str(raw2),
+        "out_dir": str(tmp_path / "task2"),
+        "task1_dir": str(tmp_path / "task1"),
+        "gold_units": str(tmp_path / "gold_units.jsonl"),
+    }}
+    return cfg, cfg1, cfg2, raw1, raw2
+
+
+def test_data_task1_downloads_medal_when_missing(tmp_path, monkeypatch):
+    import src.download_data as dd
+    import src.prep_task1 as p1
+
+    cfg, cfg1, cfg2, raw1, _ = _pipeline_cfgs(tmp_path)
+    calls = []
+
+    def fake_download(raw_root, force=False, loader=None, out_dir=None):
+        calls.append(("download", Path(raw_root), Path(out_dir)))
+        return {}
+
+    monkeypatch.setattr(dd, "download_medal", fake_download)
+    monkeypatch.setattr(p1, "build", lambda cfg: calls.append(("build", "task1")))
+
+    phases = build_phases(cfg, cfg1, cfg2, "configs/train_qlora.yaml",
+                          no_hf=True, api=None)
+    phases[0].run()
+    assert calls[0] == ("download", raw1.parent, raw1)
+    assert calls[1] == ("build", "task1")
+
+
+def test_data_task1_skips_download_when_medal_present(tmp_path, monkeypatch):
+    import src.download_data as dd
+    import src.prep_task1 as p1
+
+    cfg, cfg1, cfg2, raw1, _ = _pipeline_cfgs(tmp_path)
+    raw1.mkdir(parents=True)
+    for name in ("train.csv", "valid.csv", "test.csv"):
+        (raw1 / name).write_text("text,location,label\n", encoding="utf-8")
+    calls = []
+
+    def fail_download(*args, **kwargs):
+        raise AssertionError("download must be skipped when MeDAL files exist")
+
+    monkeypatch.setattr(dd, "download_medal", fail_download)
+    monkeypatch.setattr(p1, "build", lambda cfg: calls.append("build"))
+
+    phases = build_phases(cfg, cfg1, cfg2, "configs/train_qlora.yaml",
+                          no_hf=True, api=None)
+    phases[0].run()
+    assert calls == ["build"]
+
+
+def test_data_task2_downloads_mtsamples_when_missing(tmp_path, monkeypatch):
+    import src.download_data as dd
+    import src.prep_task2 as p2
+
+    cfg, cfg1, cfg2, _, raw2 = _pipeline_cfgs(tmp_path)
+    calls = []
+
+    def fake_download(raw_root, force=False, loader=None, out_dir=None):
+        calls.append(("download", Path(raw_root), Path(out_dir)))
+        return {}
+
+    monkeypatch.setattr(dd, "download_mtsamples", fake_download)
+    monkeypatch.setattr(p2, "build",
+                        lambda cfg, no_translate=False: calls.append("build"))
+
+    phases = build_phases(cfg, cfg1, cfg2, "configs/train_qlora.yaml",
+                          no_hf=True, api=None)
+    phases[1].run()
+    assert calls[0] == ("download", raw2.parent.parent, raw2.parent)
+    assert calls[1] == "build"

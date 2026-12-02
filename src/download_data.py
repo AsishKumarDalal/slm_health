@@ -145,8 +145,10 @@ def _export_split(split, path: Path) -> None:
 # --------------------------------------------------------------------------- #
 # dataset downloaders
 # --------------------------------------------------------------------------- #
-def download_medal(raw_dir: str | Path, force: bool = False, loader=None) -> dict:
-    out = Path(raw_dir) / "medal"
+def download_medal(raw_dir: str | Path, force: bool = False, loader=None,
+                   out_dir: str | Path | None = None) -> dict:
+    """Download MeDAL CSVs; ``out_dir`` overrides ``<raw_dir>/medal``."""
+    out = Path(out_dir) if out_dir is not None else Path(raw_dir) / "medal"
     targets = {s: out / f"{s}.csv" for s in MEDAL["splits"]}
     present = all(p.exists() and p.stat().st_size > 0 for p in targets.values())
 
@@ -174,8 +176,10 @@ def download_medal(raw_dir: str | Path, force: bool = False, loader=None) -> dic
     return payload
 
 
-def download_mtsamples(raw_dir: str | Path, force: bool = False, loader=None) -> dict:
-    out = Path(raw_dir) / "mtsamples"
+def download_mtsamples(raw_dir: str | Path, force: bool = False, loader=None,
+                       out_dir: str | Path | None = None) -> dict:
+    """Download MTSamples; ``out_dir`` overrides ``<raw_dir>/mtsamples``."""
+    out = Path(out_dir) if out_dir is not None else Path(raw_dir) / "mtsamples"
     target = out / "mtsamples.csv"
 
     if target.exists() and target.stat().st_size > 0 and not force:

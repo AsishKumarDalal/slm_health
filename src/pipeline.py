@@ -5,6 +5,7 @@ Run: python -m src.pipeline --config configs/train_qlora.yaml
 
 The phase runner is shared with CPT (`src/slm_health/phases.py`). Each phase
 writes ``results/phases/<name>.json``; rerunning skips what is already done.
+Raw MeDAL/MTSamples files are downloaded automatically when missing.
 """
 
 from __future__ import annotations
@@ -12,12 +13,38 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from src.slm_health.data_utils import load_yaml
+from src.slm_health.data_utils import exists_nonempty, load_yaml
 from src.slm_health.phases import Phase, hash_config, run_phases
 from src.slm_health.push import preflight_hf
 
 TASK1_CFG = "configs/data_task1.yaml"
 TASK2_CFG = "configs/data_task2.yaml"
+
+
+def _ensure_medal(cfg1: dict) -> None:
+    """Download the raw MeDAL splits on first use; no-op when all are present."""
+    paths = cfg1["paths"]
+    targets = [Path(paths[f"raw_{split}"]) for split in ("train", "valid", "test")]
+    if all(exists_nonempty(path) for path in targets):
+        return
+    from src.download_data import MEDAL, download_medal
+
+    out_dir = targets[0].parent
+    print(f"[pipeline] MeDAL raw files missing in {out_dir} — downloading from "
+          f"{MEDAL['url']}")
+    download_medal(out_dir.parent, out_dir=out_dir)
+
+
+def _ensure_mtsamples(cfg2: dict) -> None:
+    """Download MTSamples on first use; no-op when the CSV is present."""
+    target = Path(cfg2["paths"]["raw"])
+    if exists_nonempty(target):
+        return
+    from src.download_data import MTSAMPLES, download_mtsamples
+
+    print(f"[pipeline] MTSamples missing at {target} — downloading from "
+          f"{MTSAMPLES['url']}")
+    download_mtsamples(target.parent.parent, out_dir=target.parent)
 
 
 def build_phases(cfg: dict, cfg1: dict, cfg2: dict, cfg_path: str,
@@ -33,11 +60,13 @@ def build_phases(cfg: dict, cfg1: dict, cfg2: dict, cfg_path: str,
     def data_task1() -> None:
         from src.prep_task1 import build
 
+        _ensure_medal(cfg1)
         build(cfg1)
 
     def data_task2() -> None:
         from src.prep_task2 import build
 
+        _ensure_mtsamples(cfg2)
         build(cfg2, no_translate=False)
 
     def data_mix() -> None:
@@ -89,7 +118,6 @@ def build_phases(cfg: dict, cfg1: dict, cfg2: dict, cfg_path: str,
             outputs=[task2_dir / "train.jsonl", task2_dir / "valid.jsonl",
                      task2_dir / "test.jsonl", Path(p2["gold_units"]),
                      task1_dir / "from_task2.jsonl"],
-            external_inputs=[Path(p2["raw"])],
         ),
         Phase(
             name="data_mix", stage="data", run=data_mix,

@@ -147,3 +147,10 @@
   reads `data.max_shards` (`configs/cpt.yaml` sets `6`); `max_shards: null` disables
   the limit. Standalone CLI: `python -m src.cpt_prep --max-shards 6`. `cpt_stats.json`
   records `raw_shards`, `raw_shards_available`, and `max_shards`.
+
+## Progress 2026-12-02 (SFT raw auto-download)
+- `pipeline` data phases now download missing raw datasets before prep:
+  `data_task1` obtains MeDAL CSV splits, `data_task2` obtains MTSamples. Neither
+  phase treats those downloaded files as blocking hand-written inputs.
+- Standalone `prep_task1`/`prep_task2` still expect the raw files; the explicit
+  `download_data` command remains available for pre-downloading both.

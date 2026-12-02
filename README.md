@@ -57,6 +57,7 @@ python -m src.download_data                           # add --with-cpt for CPT c
 python -m src.pipeline --config configs/train_qlora.yaml --no-hf --dry-run  # plan only
 
 # SFT data -> mix -> model -> evals (resumable)
+# auto-downloads MeDAL/MTSamples when their raw files are missing
 python -m src.pipeline --config configs/train_qlora.yaml
 
 # optional CPT A/B (first run with the base, then with models/slm_med)

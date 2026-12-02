@@ -74,6 +74,21 @@ def test_download_medal_force_uses_loader(tmp_path):
     assert manifest["licence"].startswith("CC-BY-4.0")
 
 
+def test_download_medal_honours_custom_out_dir(tmp_path):
+    dataset = {
+        "train": _FakeSplit([{"text": "a", "location": 0, "label": "x"}]),
+        "validation": _FakeSplit([{"text": "b", "location": 0, "label": "y"}]),
+        "test": _FakeSplit([{"text": "c", "location": 0, "label": "z"}]),
+    }
+    payload = dd.download_medal(
+        tmp_path / "raw", force=True, loader=lambda name: dataset,
+        out_dir=tmp_path / "custom",
+    )
+    assert (tmp_path / "custom" / "train.csv").exists()
+    assert not (tmp_path / "raw" / "medal").exists()
+    assert payload["rows"] == {"train": 1, "valid": 1, "test": 1}
+
+
 def test_download_medal_skips_existing(tmp_path):
     medal = tmp_path / "medal"
     medal.mkdir()
@@ -88,6 +103,17 @@ def test_download_medal_skips_existing(tmp_path):
 
     payload = dd.download_medal(tmp_path, loader=loader)
     assert payload["rows"] == {"train": 2, "valid": 1, "test": 3}
+
+
+def test_download_mtsamples_honours_custom_out_dir(tmp_path):
+    dataset = {"train": _FakeSplit([{"text": "a", "location": 0, "label": "x"}])}
+    payload = dd.download_mtsamples(
+        tmp_path / "raw", force=True, loader=lambda name: dataset,
+        out_dir=tmp_path / "custom",
+    )
+    assert (tmp_path / "custom" / "mtsamples.csv").exists()
+    assert not (tmp_path / "raw" / "mtsamples").exists()
+    assert payload["rows"] == {"train": 1}
 
 
 def test_download_pubmed_honours_custom_out_dir(tmp_path):
