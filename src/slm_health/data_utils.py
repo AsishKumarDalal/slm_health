@@ -144,6 +144,16 @@ def safe_num_workers(cap: int = 2) -> int:
     return max(1, min(cap, (os.cpu_count() or 2) // 2))
 
 
+def word_at(text: str, index: int | str | None) -> str | None:
+    """Word at a word index (MeDAL's ``location``); None when out of range."""
+    try:
+        i = int(index)
+    except (TypeError, ValueError):
+        return None
+    words = (text or "").split()
+    return words[i] if 0 <= i < len(words) else None
+
+
 def counters_delta(a: Counter, b: Counter) -> Counter:
     """Multiset difference ``a - b`` (what is in a but not in b)."""
     return a - b

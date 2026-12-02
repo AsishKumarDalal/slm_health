@@ -22,8 +22,8 @@ Heavy work (downloads, teacher calls, QLoRA/CPT, model evals) runs on Kaggle/Col
    indic NLP). Missing dep → clear error naming the GPU box, or a documented fallback.
    Never let a missing dep crash import.
 5. Tests in `tests/`: synthetic tiny fixtures, **no network, no model downloads**,
-   whole suite under ~60 s. Run `python -m pytest tests -q`
-   (fallback `python -m unittest discover -s tests -v`).
+   whole suite under ~60 s. Run `.venv/bin/python -m pytest tests -q` (pytest is
+   installed in `.venv`; the `unittest` fallback only sees `TestCase` classes).
 6. Data files are not committed; never hardcode/commit tokens. No login-walled data.
 7. Definition of done: code + tests + tests green on CPU + `notepad.md` updated with
    anything the next agent must know.
