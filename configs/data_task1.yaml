@@ -1,0 +1,16 @@
+# Task-1 data prep (MeDAL). Used by src/prep_task1.py and pipeline.data_task1.
+seed: 42
+paths:
+  raw_train: data/raw/medal/train.csv
+  raw_valid: data/raw/medal/valid.csv
+  raw_test: data/raw/medal/test.csv
+  out_dir: data/processed/task1
+  eval_dir: data/eval/medal_500slice
+targets:
+  train: 100000
+  valid: 5000
+  test: 5000
+# matches the published GPT-4 benchmark protocol (MeDAL test rows 500-999)
+bench_slice:
+  start: 500
+  end: 1000

@@ -1,0 +1,32 @@
+# Continued pretraining (CPT) on open biomedical text, then SFT from the result.
+HF_REPO: you/slm_med                # pushed every hour; later used as base_model
+base_model: Qwen/Qwen2.5-1.5B-Instruct
+quantization:
+  load_in_4bit: true
+  quant_type: nf4
+  double_quant: true
+  compute: fp16
+lora:
+  r: 32
+  alpha: 64
+  dropout: 0.05
+  target_modules: all-linear
+training:
+  lr: 1.0e-4
+  scheduler: cosine
+  warmup_ratio: 0.03
+  epochs: 1
+  per_device_batch: 4
+  grad_accum: 4
+  max_length: 1024
+  seed: 42
+  max_hours: 11.0
+  push_every_hours: 1
+  clean_repo: true
+  eval_steps: 200
+data:
+  train: data/processed/cpt/train.jsonl
+  val: data/processed/cpt/val.jsonl
+  test: data/processed/cpt/test.jsonl
+  min_chars: 200
+  split: [0.98, 0.01, 0.01]

@@ -1,0 +1,28 @@
+# data & artefacts — never commit
+data/raw/medal/
+data/raw/mtsamples/
+data/raw/pubmed/
+data/processed/
+runs/
+adapters/
+merged_model/
+models/
+results/*
+!results/.gitkeep
+
+# secrets
+.env
+*.token
+hf_token*
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# os / editor
+.DS_Store
+*.swp

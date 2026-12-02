@@ -1,0 +1,33 @@
+# Task-2 data prep: MTSamples -> teacher rewrites -> EN/HI pairs + C1 triples.
+# GPU required (teacher). Override `teacher.model` to the open-weight model you name
+# in the report. `--no-teacher` exists for CPU dry-runs on the dev box.
+seed: 42
+teacher:
+  model: Qwen/Qwen2.5-7B-Instruct
+  load_in_4bit: true
+  max_new_tokens: 512
+  temperature: 0.2
+  batch_size: 4
+translator:
+  model: ai4bharat/indictrans2-en-indic-dist-200M
+  target_lang: hin_Deva          # Hindi; swap to guj_Gujr for Gujarati
+  enabled: true
+paths:
+  raw: data/raw/mtsamples/mtsamples.csv
+  out_dir: data/processed/task2
+  task1_dir: data/processed/task1
+  gold_units: data/gold_units.jsonl
+filters:
+  min_block_tokens: 50
+  max_block_tokens: 400
+  require_any:
+    - discharge
+    - follow up
+    - follow-up
+    - return if
+    - take
+    - dosage
+  dose_pattern: '\\d+\\s?(mg|mcg|ml|tabs?)'
+audit:
+  fraction: 0.10
+  stratify_by: medical_specialty

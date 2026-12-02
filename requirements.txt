@@ -1,0 +1,26 @@
+# Runtime deps for the GPU box (Kaggle/Colab, Python 3.10–3.12).
+# The CPU-only dev box cannot install the ML stack; see AGENT.md.
+torch>=2.3,<2.6
+transformers>=4.44,<4.50
+datasets>=2.20
+accelerate>=0.33
+peft>=0.12
+trl>=0.9
+bitsandbytes>=0.43
+sentencepiece>=0.2
+protobuf>=3.20
+safetensors>=0.4
+huggingface-hub>=0.24
+pyyaml>=6.0
+tqdm>=4.66
+pandas>=2.0
+scikit-learn>=1.4
+textstat>=0.7.3
+bert-score>=0.3.13
+sentence-transformers>=2.7
+rouge-score>=0.1.2
+evaluate>=0.4
+matplotlib>=3.8
+numpy>=1.26
+indic-nlp-library>=0.92
+pytest>=8.0

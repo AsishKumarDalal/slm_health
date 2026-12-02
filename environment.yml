@@ -1,0 +1,14 @@
+# Conda env for the GPU box. On the CPU-only dev box only pyyaml/pytest are needed.
+name: slm-health
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.11
+  - pip>=24
+  - pytorch>=2.3
+  - pytorch-cuda=12.1
+  - pip:
+      - -r requirements.txt
