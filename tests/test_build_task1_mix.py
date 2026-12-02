@@ -120,3 +120,12 @@ def test_generate_c2_audit_sample(tmp_path):
     res = m.generate_c2(seeds, teacher, tmp_path, n_examples=12)
     assert len(res["audit"]) == 1  # every 10th accepted row
     assert res["audit"][0]["correct"] is None
+
+
+def test_ensure_chat_converts_flat_c1_rows():
+    flat = {"id": "c1_x", "input": "Take it OD.", "abbr": "OD", "gold": "once daily"}
+    chat = m.ensure_chat(flat)
+    assert chat["messages"][-1] == {"role": "assistant", "content": "once daily"}
+    assert "Sentence: Take it OD." in chat["messages"][1]["content"]
+    already = _chat("x", "OD", "once daily")
+    assert m.ensure_chat(already) == already

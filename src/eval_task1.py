@@ -48,9 +48,11 @@ def score_set(items: list[dict], preds: list[str], semantic: list[float] | None 
     rows = []
     for item, pred in zip(items, preds):
         _, _, gold, ambiguous = fields(item)
+        ratio = fuzzy_ratio(pred, gold)
         rows.append({
             "em": exact_match(pred, gold),
-            "fuzzy": 1.0 if fuzzy_match(pred, gold) else fuzzy_ratio(pred, gold),
+            "fuzzy": 1.0 if fuzzy_match(pred, gold) else 0.0,
+            "fuzzy_similarity": ratio,
             "ambiguous": ambiguous,
         })
     n = len(rows)
@@ -58,6 +60,7 @@ def score_set(items: list[dict], preds: list[str], semantic: list[float] | None 
         "n": n,
         "em": sum(r["em"] for r in rows) / n if n else 0.0,
         "fuzzy": sum(r["fuzzy"] for r in rows) / n if n else 0.0,
+        "fuzzy_similarity": (sum(r["fuzzy_similarity"] for r in rows) / n) if n else 0.0,
     }
     if semantic is not None and n:
         out["semantic"] = sum(semantic) / n

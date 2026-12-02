@@ -32,7 +32,7 @@ from src.slm_health.data_utils import (
     load_yaml, read_jsonl, write_json, write_jsonl,
 )
 from src.slm_health.metrics import normalise_answer
-from src.slm_health.prompts import teacher_c2_prompt
+from src.slm_health.prompts import task1_messages, teacher_c2_prompt
 
 C2_TEACHER = {
     "model": "Qwen/Qwen2.5-7B-Instruct",
@@ -58,6 +58,22 @@ def row_context(row: dict) -> str:
             return text[len("Sentence: "):].split("\nAbbreviation:", 1)[0]
         return text
     return row.get("input", "")
+
+
+def ensure_chat(row: dict) -> dict:
+    """C1 rows are flat {input, abbr, gold}; training needs a chat ``messages`` list."""
+    if row.get("messages"):
+        return row
+    context = row.get("input") or row.get("context") or ""
+    abbr = row.get("abbr") or ""
+    gold = row.get("gold") or row.get("label") or ""
+    if not (context and abbr and gold):
+        return row
+    out = dict(row)
+    messages = task1_messages(context, abbr)
+    messages.append({"role": "assistant", "content": gold})
+    out["messages"] = messages
+    return out
 
 
 def upweight_rows(extra: list[dict], target_total: int, seed: int = 42) -> list[dict]:
@@ -258,6 +274,11 @@ def generate_c2(seed_rows: list[dict], teacher_fn: Callable[[list[str]], list[st
                 stats["generated"] += len(rows_for_abbr)
 
     stats["rows"] = len(all_rows)
+    # Audit ~10% of the FINAL C2 pool (including cache hits), not just new rows.
+    if all_rows:
+        n_audit = max(1, len(all_rows) // 10)
+        audit = [{**row, "correct": None}
+                 for row in random.Random(seed).sample(all_rows, n_audit)]
     return {"rows": all_rows, "audit": audit, "stats": stats}
 
 
@@ -274,11 +295,12 @@ def build(config: dict, regenerate_c2: bool = False, dry_run: bool = False,
     assert medal, f"{task1_dir / 'medal_train.jsonl'} is empty — run prep_task1"
 
     c1_path = task1_dir / "from_task2.jsonl"
-    c1 = read_jsonl(c1_path) if c1_path.exists() else []
+    c1 = [ensure_chat(row) for row in
+          (read_jsonl(c1_path) if c1_path.exists() else [])]
     if not c1:
         print(f"[mix] WARNING: {c1_path} missing — C1 channel empty")
 
-    c3 = read_jsonl("data/raw/c3_authored.jsonl")
+    c3 = [ensure_chat(row) for row in read_jsonl("data/raw/c3_authored.jsonl")]
     assert c3, "data/raw/c3_authored.jsonl is empty"
 
     seeds = read_jsonl("data/raw/reference_abbrevs.jsonl") if Path(
@@ -307,6 +329,7 @@ def build(config: dict, regenerate_c2: bool = False, dry_run: bool = False,
             c2.extend(read_jsonl(path))
         c2_stats = {"rows": len(c2), "cached": len(list(cache_dir.glob("*.jsonl")))}
 
+    c2 = [ensure_chat(row) for row in c2]
     test_items = read_jsonl("data/eval/indian_100.jsonl")
     assert len(test_items) == 100, "the frozen Indian-100 set must have 100 rows"
 
@@ -322,8 +345,8 @@ def build(config: dict, regenerate_c2: bool = False, dry_run: bool = False,
     stats["blocking_dropped_sample"] = dropped[:20]
     stats["final_rows"] = len(kept)
     stats["channels_after"] = dict(Counter(
-        row.get("src", "medal") if row.get("src") != "task2_glossary"
-        else "c1_task2_glossary" for row in kept))
+        "c1_task2_glossary" if (row.get("src") or row.get("source")) == "task2_glossary"
+        else (row.get("src") or row.get("source") or "medal") for row in kept))
 
     if dry_run:
         print(f"[mix] --dry-run: {json.dumps(stats, indent=2)}")

@@ -24,7 +24,7 @@ from src.slm_health.data_utils import (
 from src.slm_health.distributed import run_on_all_gpus, visible_gpu_count
 from src.slm_health.models import load_model, load_tokenizer, merge_adapter_to_fp16
 from src.slm_health.progress import hour_budget_bar
-from src.slm_health.push import preflight_hf, push_folder, push_in_background
+from src.slm_health.push import preflight_hf, push_folder
 from src.slm_health.training import adjusted_grad_accum, effective_batch, make_hour_callback
 
 
@@ -127,7 +127,6 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
 
     pushes: list[str] = []
     push_seconds: list[float] = []
-    points: list[dict] = []
     start = time.monotonic()
 
     def on_push(step: int, metrics: dict) -> None:
@@ -136,7 +135,6 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         model.save_pretrained(str(ckpt))
         record = {"step": step, "train": metrics.get("loss"),
                   "val": metrics.get("eval_loss")}
-        points.append(record)
         write_json(ckpt / "losses.json", record)
         pushes.append(ckpt.name)
         print(f"[cpt] saved {ckpt}")
@@ -145,7 +143,8 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
             if clean_repo and idx == 1:
                 from src.slm_health.push import delete_hour_checkpoints
                 delete_hour_checkpoints(api, cfg["HF_REPO"])
-            push_in_background(push_folder, str(ckpt), cfg["HF_REPO"])
+            # Small adapter; upload synchronously so push_seconds is measured truthfully.
+            push_folder(str(ckpt), cfg["HF_REPO"], api=api)
             push_seconds.append(round(time.monotonic() - t0, 1))
 
     bar = hour_budget_bar(max_hours, desc=f"CPT budget {max_hours:.2f}h")
@@ -180,10 +179,16 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         callbacks=[make_hour_callback(max_hours, push_every, on_push, bar)],
     )
     trainer.train()
+    peak = torch.cuda.max_memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0
     final_metrics = trainer.evaluate()
     hours = (time.monotonic() - start) / 3600.0
     bar.close()
 
+    curve_points = [
+        {"step": h.get("step", 0), "train": h.get("loss"), "val": h.get("eval_loss")}
+        for h in trainer.state.log_history
+        if "loss" in h or "eval_loss" in h
+    ]
     adapter_dir = runs_dir / "final_adapter"
     final_dir = "models/slm_med"
     if trainer.is_world_process_zero():
@@ -191,10 +196,9 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         merge_adapter_to_fp16(base_name, str(adapter_dir), final_dir)
         if api is not None and cfg.get("HF_REPO"):
             push_folder(final_dir, cfg["HF_REPO"])
-        fig = loss_curve(points)
+        fig = loss_curve(curve_points)
         if fig is not None:
             fig.savefig(runs_dir / "loss_curve.png", dpi=120)
-    peak = torch.cuda.max_memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0
 
     train_loss = next((h.get("loss") for h in reversed(trainer.state.log_history)
                        if "loss" in h), None)

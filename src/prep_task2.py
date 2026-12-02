@@ -2,9 +2,9 @@
 
 Input : data/raw/mtsamples/mtsamples.csv (HF harishnair04/mtsamples schema)
 Teacher: Qwen/Qwen2.5-7B-Instruct (open weights, named in the report)
-Output: data/processed/task2/{train,valid}.jsonl, train_hi.jsonl
+Output: data/processed/task2/{train,valid,test}.jsonl (+ optional *_hi.jsonl)
         data/processed/task1/from_task2.jsonl   (C1 glossary harvest)
-        data/gold_units.jsonl                   (omission metric)
+        data/gold_units.jsonl                   (omission metric; + _hi variant)
         data/processed/task2/c1_audit_sample.jsonl
 
 Run: python -m src.prep_task2 --config configs/data_task2.yaml
@@ -181,8 +181,26 @@ def build_c1_triples(block_id: str, source: str,
     return triples
 
 
+RED_FLAG_TERMS = (
+    "chest pain", "shortness of breath", "difficulty breathing", "fever",
+    "bleeding", "severe bleeding", "seizure", "unconscious", "overdose",
+    "suicidal", "anaphylaxis", "worse", "emergency", "immediately",
+)
+FOLLOW_RE = re.compile(
+    r"\b(?:follow[- ]?up|review|come back|r/v)\b[^.;\n]{0,40}",
+    re.IGNORECASE)
+TIME_RE = re.compile(
+    r"\b(?:in|within|after)\s+\d+\s+(?:days?|weeks?|months?)\b",
+    re.IGNORECASE)
+
+
 def extract_content_units(source: str) -> list[dict]:
-    """Gold content units for the omission metric (regex + sentence rules)."""
+    """Atomic gold units so paraphrase does not look like omission.
+
+    Dose tokens and warning terms are language-stable; follow-up timing is kept
+    as its time expression (``in 2 weeks``) rather than the whole sentence. This
+    is what ``metrics.unit_present`` can actually verify in a rewrite.
+    """
     units: list[dict] = []
     seen: set[tuple[str, str]] = set()
 
@@ -198,14 +216,17 @@ def extract_content_units(source: str) -> list[dict]:
         if not sent:
             continue
         low = sent.lower()
-        if DOSE_UNIT.search(sent):
-            add("dose", sent, False)
-        if any(k in low for k in ("follow up", "follow-up", "review", "r/v",
-                                  "return to clinic", "come back")):
-            add("follow_up", sent, False)
-        if any(k in low for k in ("return if", "call", "seek", "emergency",
-                                  "chest pain", "fever", "bleed", "worse", "immediately")):
-            add("red_flag", sent, True)
+        for match in DOSE_UNIT.finditer(sent):
+            add("dose", match.group(0).lower(), False)
+        for match in FOLLOW_RE.finditer(sent):
+            timing = TIME_RE.search(match.group(0))
+            if timing:
+                add("follow_up", timing.group(0).lower(), False)
+            else:
+                add("follow_up", "follow up", False)
+        for term in RED_FLAG_TERMS:
+            if term in low:
+                add("red_flag", term, True)
     return units
 
 
@@ -405,10 +426,9 @@ def build(config: dict, limit: int | None = None, dry_run: bool = False,
         prompts = [TEACHER_TASK2_PROMPT + "\n\nSOURCE:\n" + b["text"] for b in todo]
         replies = run_teacher(prompts, config)
         for block, prompt, reply in zip(todo, prompts, replies):
-            before = rejected["dose_integrity"]
             task2_row, c1_rows, units = _accept(block, reply, config, rejected)
-            if task2_row is None and rejected["dose_integrity"] > before:
-                # Hard dose failure: regenerate exactly once, then give up on the block.
+            if task2_row is None:
+                # Any rejected reply (parse/dose/too-short) gets exactly one retry.
                 retry = run_teacher([prompt], config)[0]
                 task2_row, c1_rows, units = _accept(block, retry, config, rejected)
             if task2_row is None:
@@ -468,9 +488,13 @@ def build(config: dict, limit: int | None = None, dry_run: bool = False,
                     continue
                 hi_rows = []
                 for i, row in enumerate(splits[split_name]):
+                    hi_answer = translated[start + n + i]
+                    # Translation may not change a dose; gate against the ORIGINAL
+                    # English source as well as the translated source.
+                    if not dose_integrity(row["source"], hi_answer)["ok"]:
+                        continue
                     hi_messages = task2_messages(translated[start + i])
-                    hi_messages.append({"role": "assistant",
-                                        "content": translated[start + n + i]})
+                    hi_messages.append({"role": "assistant", "content": hi_answer})
                     hi_rows.append({
                         "id": row["id"] + "_hi", "task": "task2", "lang": "hi",
                         "messages": hi_messages, "source": translated[start + i],

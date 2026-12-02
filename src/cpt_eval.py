@@ -43,8 +43,10 @@ def evaluate(cfg: dict, no_hf: bool = False) -> dict:
         texts = [r["text"] for r in rows[start:start + batch_size]]
         enc = tok(texts, return_tensors="pt", padding=True, truncation=True,
                   max_length=max_length).to(model.device)
+        labels = enc["input_ids"].clone()
+        labels[enc["attention_mask"] == 0] = -100
         with torch.inference_mode():
-            out = model(**enc, labels=enc["input_ids"])
+            out = model(**enc, labels=labels)
         n = int(enc["attention_mask"].sum().item())
         total_loss += float(out.loss.item()) * n
         total_tokens += n

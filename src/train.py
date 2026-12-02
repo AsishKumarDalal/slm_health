@@ -30,7 +30,7 @@ from src.slm_health.data_utils import (
 from src.slm_health.distributed import run_on_all_gpus, visible_gpu_count
 from src.slm_health.models import load_model, load_tokenizer, merge_adapter_to_fp16
 from src.slm_health.progress import hour_budget_bar
-from src.slm_health.push import preflight_hf, push_folder, push_in_background
+from src.slm_health.push import preflight_hf, push_folder
 from src.slm_health.training import (
     adjusted_grad_accum, effective_batch, library_versions, make_hour_callback,
 )
@@ -110,7 +110,7 @@ def train_log_payload(**kw) -> dict:
         "train_loss", "val_loss", "test_loss", "val_loss_task1", "val_loss_task2",
         "test_loss_task1", "test_loss_task2", "epochs", "steps", "effective_batch",
         "n_gpus", "peak_vram_gb", "tokens_per_sec", "clean_repo", "hf_repos",
-        "hours_trained",
+        "hours_trained", "push_seconds",
     ]
     payload = {k: kw.get(k) for k in keys}
     payload["mix"] = kw.get("mix", {})
@@ -178,6 +178,7 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     model.print_trainable_parameters()
 
     pushes: list[str] = []
+    push_seconds: list[float] = []
     start = time.monotonic()
 
     def on_push(step: int, metrics: dict) -> None:
@@ -191,7 +192,9 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         print(f"[sft] saved {ckpt}")
         repo = pcfg.get("HF_REPO_ADAPTERS")
         if api is not None and repo:
-            push_in_background(push_folder, str(ckpt), repo)
+            t0 = time.monotonic()
+            push_folder(str(ckpt), repo, api=api)
+            push_seconds.append(round(time.monotonic() - t0, 1))
 
     bar = hour_budget_bar(max_hours, desc=f"SFT budget {max_hours:.2f}h")
     args_kwargs = dict(
@@ -263,7 +266,7 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         hf_repos=[r for r in (pcfg.get("HF_REPO_model"), pcfg.get("HF_REPO_ADAPTERS"))
                   if r] if api else [],
         mix=mix_stats, library_versions=library_versions(),
-        hours_trained=round(hours, 3),
+        hours_trained=round(hours, 3), push_seconds=push_seconds,
     )
     if trainer.is_world_process_zero():
         write_json("results/train_log.json", payload)

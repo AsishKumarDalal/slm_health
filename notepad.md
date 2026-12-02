@@ -113,3 +113,21 @@
   2.4M-abstract corpus in RAM; small fixtures still use `split_rows`.
 - `configs/ablation_{base,cpt}.yaml` are complete runnable SFT configs (only base
   model/output/repos differ).
+
+## Progress 2026-12-02 (bug sweep before freeze)
+- **C1 training bug fixed**: `prep_task2` writes C1 rows flat (`input/abbr/gold`),
+  but SFT tokenises `messages`. `build_task1_mix.ensure_chat()` now converts every
+  flat shorthand row (C1/C3/cache) to chat before mixing. Added a unit test.
+- **Atomic content units**: omission units are now dose tokens (`500 mg`), follow-up
+  timing (`in 2 weeks`) and warning terms, not whole sentences. Whole-sentence units
+  made every paraphrase look like omission. Manual check: a paraphrase scores 0
+  omission while a dropped warning is still caught.
+- `eval_task1` now reports `fuzzy` as the >=0.80 match RATE and keeps
+  `fuzzy_similarity` as the mean ratio (the old number was mislabelled).
+- Teacher retry is now one retry for any rejection (parse/dose/too-short), not only
+  dose. C2 audit is sampled from the final pool (cache hits included).
+- SFT/CPT hourly pushes are synchronous so `push_seconds` is real; SFT payload now
+  records it. CPT peak VRAM is read before the fp16 merge; loss curve uses the full
+  `trainer.state.log_history`.
+- `cpt_eval` masks padding labels with `-100` (loss no longer inflated by pads).
+- CPU suite: **128 passing**.
