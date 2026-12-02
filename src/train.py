@@ -27,12 +27,12 @@ from pathlib import Path
 from src.slm_health.data_utils import (
     load_yaml, read_jsonl, safe_num_workers, write_json,
 )
-from src.slm_health.distributed import run_on_all_gpus, visible_gpu_count
+from src.slm_health.distributed import local_rank, run_on_all_gpus, visible_gpu_count
 from src.slm_health.models import load_model, load_tokenizer, merge_adapter_to_fp16
-from src.slm_health.progress import hour_budget_bar
 from src.slm_health.push import preflight_hf, push_folder
 from src.slm_health.training import (
     adjusted_grad_accum, effective_batch, library_versions, make_hour_callback,
+    warmup_steps_for,
 )
 
 
@@ -201,7 +201,9 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
             push_folder(str(ckpt), repo, api=api)
             push_seconds.append(round(time.monotonic() - t0, 1))
 
-    bar = hour_budget_bar(max_hours, desc=f"SFT budget {max_hours:.2f}h")
+    warmup_steps = warmup_steps_for(
+        len(ds_train), per_device, grad_accum, n_gpus,
+        float(tcfg.get("epochs", 2)), float(tcfg.get("warmup_ratio", 0.03)))
     args_kwargs = dict(
         output_dir=str(runs_dir),
         num_train_epochs=float(tcfg.get("epochs", 2)),
@@ -209,7 +211,7 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         gradient_accumulation_steps=grad_accum,
         learning_rate=float(tcfg.get("lr", 2e-4)),
         lr_scheduler_type=tcfg.get("scheduler", "cosine"),
-        warmup_ratio=float(tcfg.get("warmup_ratio", 0.03)),
+        warmup_steps=warmup_steps,
         eval_steps=int(tcfg.get("eval_steps", 100)),
         logging_steps=10,
         save_strategy="no",
@@ -220,6 +222,8 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         remove_unused_columns=False,
         dataloader_num_workers=safe_num_workers(),
         ddp_find_unused_parameters=False,
+        # One step-based bar (step/total_steps); rank 1 must not print a second.
+        disable_tqdm=local_rank() != 0,
         seed=seed,
     )
     try:  # transformers renamed evaluation_strategy -> eval_strategy
@@ -229,12 +233,11 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     trainer = Trainer(
         model=model, args=args, train_dataset=ds_train, eval_dataset=val1,
         data_collator=DataCollatorForSeq2Seq(tok, padding=True),
-        callbacks=[make_hour_callback(max_hours, push_every, on_push, bar)],
+        callbacks=[make_hour_callback(max_hours, push_every, on_push)],
     )
     trainer.train()
     hours = (time.monotonic() - start) / 3600.0
     peak = torch.cuda.max_memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0
-    bar.close()
 
     # Validation first (checkpoint choice), test exactly once afterwards.
     val1_m = trainer.evaluate(eval_dataset=val1, metric_key_prefix="task1")

@@ -6,6 +6,7 @@ the CPU box; ``make_hour_callback`` builds a ``TrainerCallback`` lazily.
 
 from __future__ import annotations
 
+import math
 import time
 from pathlib import Path
 
@@ -18,6 +19,21 @@ def effective_batch(per_device: int, grad_accum: int, n_gpus: int) -> int:
 
 def adjusted_grad_accum(grad_accum: int, n_gpus: int) -> int:
     return grad_accum * 2 if n_gpus <= 1 else grad_accum
+
+
+def warmup_steps_for(n_rows: int, per_device: int, grad_accum: int, n_gpus: int,
+                     epochs: float, ratio: float) -> int:
+    """Translate ``warmup_ratio`` into steps.
+
+    Transformers 5.x removed ``warmup_ratio`` from ``TrainingArguments`` (4.x
+    accepted it), so compute the step count ourselves and pass ``warmup_steps``,
+    which both versions accept.
+    """
+    if ratio <= 0 or n_rows <= 0:
+        return 0
+    per_step = max(1, per_device * grad_accum * max(1, n_gpus))
+    total_steps = max(1, int(math.ceil(math.ceil(n_rows / per_step) * epochs)))
+    return max(1, int(round(total_steps * ratio)))
 
 
 def latest_checkpoint(runs_dir: str | Path) -> str | None:
@@ -46,9 +62,11 @@ def library_versions() -> dict:
     return out
 
 
-def make_hour_callback(max_hours: float, push_every_hours: float,
-                       on_push, bar=None):
-    """Hour-budget bar + periodic push callback (built lazily for transformers)."""
+def make_hour_callback(max_hours: float, push_every_hours: float, on_push):
+    """Hour-budget stop + periodic push callback (built lazily).
+
+    Progress itself is Trainer's single step-based bar (step/total_steps).
+    """
     from transformers import TrainerCallback
 
     class HourBudgetCallback(TrainerCallback):
@@ -62,8 +80,6 @@ def make_hour_callback(max_hours: float, push_every_hours: float,
 
         def on_step_end(self, args, state, control, **kwargs):
             hours = self.elapsed_hours()
-            if bar is not None:
-                bar.update(max(0.0, hours - float(getattr(bar, "n", 0.0))))
             if should_stop(hours, max_hours) and not self.stopped:
                 self.stopped = True
                 control.should_training_stop = True

@@ -15,19 +15,18 @@ from __future__ import annotations
 
 import argparse
 import gc
-import math
-import os
 import time
 from pathlib import Path
 
 from src.slm_health.data_utils import (
     load_yaml, safe_num_workers, write_json,
 )
-from src.slm_health.distributed import run_on_all_gpus, visible_gpu_count
+from src.slm_health.distributed import local_rank, run_on_all_gpus, visible_gpu_count
 from src.slm_health.models import load_model, load_tokenizer, merge_adapter_to_fp16
-from src.slm_health.progress import hour_budget_bar
 from src.slm_health.push import preflight_hf, push_folder
-from src.slm_health.training import adjusted_grad_accum, effective_batch, make_hour_callback
+from src.slm_health.training import (
+    adjusted_grad_accum, effective_batch, make_hour_callback, warmup_steps_for,
+)
 
 
 # --------------------------------------------------------------------------- #
@@ -80,26 +79,6 @@ def loss_curve(points: list[dict]):
 # --------------------------------------------------------------------------- #
 # GPU training
 # --------------------------------------------------------------------------- #
-def local_rank() -> int:
-    """DDP rank on this node (0 when running single-process)."""
-    return int(os.environ.get("LOCAL_RANK", 0))
-
-
-def warmup_steps_for(n_rows: int, per_device: int, grad_accum: int, n_gpus: int,
-                     epochs: float, ratio: float) -> int:
-    """Translate ``warmup_ratio`` into steps.
-
-    Transformers 5.x removed ``warmup_ratio`` from ``TrainingArguments`` (4.x
-    accepted it), so compute the step count ourselves and pass ``warmup_steps``,
-    which both versions accept.
-    """
-    if ratio <= 0 or n_rows <= 0:
-        return 0
-    per_step = max(1, per_device * grad_accum * max(1, n_gpus))
-    total_steps = max(1, int(math.ceil(math.ceil(n_rows / per_step) * epochs)))
-    return max(1, int(round(total_steps * ratio)))
-
-
 def load_cpt_dataset(path: str | Path):
     """Memory-mapped Arrow dataset from a JSONL split.
 
@@ -209,7 +188,6 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
             push_folder(str(ckpt), cfg["HF_REPO"], api=api)
             push_seconds.append(round(time.monotonic() - t0, 1))
 
-    bar = hour_budget_bar(max_hours, desc=f"CPT budget {max_hours:.2f}h")
     warmup_steps = warmup_steps_for(
         len(train_ds), per_device, grad_accum, n_gpus,
         float(tcfg.get("epochs", 1)), float(tcfg.get("warmup_ratio", 0.03)))
@@ -231,6 +209,8 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         remove_unused_columns=False,
         dataloader_num_workers=safe_num_workers(),
         ddp_find_unused_parameters=False,
+        # One step-based bar (step/total_steps); rank 1 must not print a second.
+        disable_tqdm=local_rank() != 0,
         seed=seed,
     )
     if grad_ckpt:
@@ -244,13 +224,12 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         model=model, args=args,
         train_dataset=train_ds, eval_dataset=val_ds,
         data_collator=TokenizeCollator(tok, max_length),
-        callbacks=[make_hour_callback(max_hours, push_every, on_push, bar)],
+        callbacks=[make_hour_callback(max_hours, push_every, on_push)],
     )
     trainer.train()
     peak = torch.cuda.max_memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0
     final_metrics = trainer.evaluate()
     hours = (time.monotonic() - start) / 3600.0
-    bar.close()
 
     # Capture everything before the merge frees the trainer/model.
     is_main = trainer.is_world_process_zero()

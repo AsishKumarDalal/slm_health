@@ -182,6 +182,15 @@
   `warmup_steps` is accepted by both 4.x and 5.x. Added `warmup_steps_for()` and
   a unit test. The live DDP run got past `TrainingArguments` and is training.
 
+## Progress 2026-12-02 (single step progress bar)
+- Training now shows ONE bar: Trainer's built-in step bar (`step/total_steps`).
+  The separate `CPT budget 11h` / `SFT budget` tqdm was removed; it only showed
+  wall-clock budget consumed and made it look like progress was going backwards.
+- `disable_tqdm=local_rank() != 0` keeps rank 1 from printing a duplicate bar.
+- `make_hour_callback` still enforces `max_hours` and hourly pushes, but no
+  longer owns/updates a bar. `warmup_steps_for` moved to shared `training.py`
+  and is used by both CPT and SFT (transformers 5 compatibility).
+
 ## Progress 2026-12-02 (MeDAL direct archive)
 - `datasets` now rejects the legacy `McGill-NLP/medal` loading script. `download_medal`
   therefore streams the official `data/pretrain_subset.zip` (~2.1 GB), extracts only

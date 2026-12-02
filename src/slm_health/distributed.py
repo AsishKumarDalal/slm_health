@@ -15,6 +15,11 @@ import sys
 from typing import Callable
 
 
+def local_rank() -> int:
+    """Rank on this node (0 when running single-process)."""
+    return int(os.environ.get("LOCAL_RANK", 0))
+
+
 def visible_gpu_count() -> int:
     try:
         import torch  # lazy
