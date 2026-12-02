@@ -78,6 +78,9 @@ def split_rows(rows: list[dict], ratios: tuple[float, float, float],
 
 def make_tokenizer(name: str = "Qwen/Qwen2.5-1.5B-Instruct"):
     """Accurate token counts on the GPU box; None on the dev box (fallback)."""
+    from src.slm_health.compat import disable_broken_torchvision
+
+    disable_broken_torchvision()
     try:
         from transformers import AutoTokenizer
 

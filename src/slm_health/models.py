@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .compat import disable_broken_torchvision
+
 
 def _torch_dtype(compute: str):
     import torch
@@ -18,6 +20,7 @@ def _torch_dtype(compute: str):
 def quantization_config(load_in_4bit: bool = True, quant_type: str = "nf4",
                         double_quant: bool = True, compute: str = "fp16") -> Any:
     """4-bit NF4 with double quant (T4-safe: fp16 compute, not bf16)."""
+    disable_broken_torchvision()
     from transformers import BitsAndBytesConfig
 
     if not load_in_4bit:
@@ -31,6 +34,7 @@ def quantization_config(load_in_4bit: bool = True, quant_type: str = "nf4",
 
 
 def load_tokenizer(name: str, **kwargs: Any):
+    disable_broken_torchvision()
     from transformers import AutoTokenizer
 
     tok = AutoTokenizer.from_pretrained(name, **kwargs)
@@ -45,6 +49,7 @@ def merge_adapter_to_fp16(base_model: str, adapter_dir: str, out_dir: str,
 
     Never save 4-bit: a 4-bit folder cannot be loaded with plain ``from_pretrained``.
     """
+    disable_broken_torchvision()
     import torch
     from peft import PeftModel
     from transformers import AutoModelForCausalLM
@@ -63,6 +68,7 @@ def merge_adapter_to_fp16(base_model: str, adapter_dir: str, out_dir: str,
 def load_model(name: str, load_in_4bit: bool = True, compute: str = "fp16",
                quant_type: str = "nf4", double_quant: bool = True,
                device_map: str | dict | None = "auto", **kwargs: Any):
+    disable_broken_torchvision()
     from transformers import AutoModelForCausalLM
 
     quant = quantization_config(load_in_4bit, quant_type, double_quant, compute)

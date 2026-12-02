@@ -45,7 +45,7 @@ LEDGER.md            data provenance
 uv venv .venv --python python3
 uv pip install --python .venv/bin/python pytest pyyaml
 
-.venv/bin/python -m pytest tests -q          # 129 passed, <1 s
+.venv/bin/python -m pytest tests -q          # 147 passed, <1 s
 ```
 
 Heavy work runs on a GPU box (Kaggle T4×2). Order matters:
@@ -68,6 +68,11 @@ python -m src.cpt_ablation
 # publish only after every measurement exists (publish gate enforces it)
 python -m src.publish --config configs/train_qlora.yaml
 ```
+
+Kaggle sometimes ships a `torchvision` build that is ABI-incompatible with its
+`torch` (`operator torchvision::nms does not exist`). The text-only pipeline
+detects that automatically and hides torchvision from Transformers; a working
+torchvision install is left untouched.
 
 Offline demo (no network calls by default):
 

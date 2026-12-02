@@ -129,6 +129,9 @@ def _dataset(rows: list[dict], tok, max_length: int):
 # GPU training
 # --------------------------------------------------------------------------- #
 def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
+    from src.slm_health.compat import disable_broken_torchvision
+
+    disable_broken_torchvision()
     import torch
     from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
     from transformers import DataCollatorForSeq2Seq, Trainer, TrainingArguments

@@ -24,6 +24,9 @@ def main() -> int:
         print("[smoke_test] no CUDA device visible — this check only makes sense on the GPU box.")
         return 0
 
+    from src.slm_health.compat import disable_broken_torchvision
+
+    disable_broken_torchvision()
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     from src.slm_health.distributed import gpu_names

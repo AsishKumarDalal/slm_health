@@ -204,3 +204,12 @@
 - `prep_task1` now keeps only one raw split in memory at a time and drops
   non-ambiguous rows before sampling; `shorthand_coverage` streams the CSV instead
   of materialising ~3M row dicts. This avoids a second Kaggle RAM failure.
+
+## Progress 2026-12-02 (broken torchvision workaround)
+- Kaggle shipped a torchvision build incompatible with its torch ABI
+  (`operator torchvision::nms does not exist`), which made Transformers fail while
+  importing text-only Qwen2. The project is text-only, so `slm_health.compat`
+  detects a broken torchvision import and hides it from Transformers before the
+  first model/tokenizer import. Working torchvision installs are untouched.
+- The guard is called by the shared model loaders plus every direct Transformers
+  import path (SFT/CPT training, CPT tokenizer, teacher/translator, smoke test).

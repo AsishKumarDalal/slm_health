@@ -67,6 +67,9 @@ def make_hour_callback(max_hours: float, push_every_hours: float, on_push):
 
     Progress itself is Trainer's single step-based bar (step/total_steps).
     """
+    from .compat import disable_broken_torchvision
+
+    disable_broken_torchvision()
     from transformers import TrainerCallback
 
     class HourBudgetCallback(TrainerCallback):

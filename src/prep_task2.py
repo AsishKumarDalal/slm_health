@@ -294,6 +294,9 @@ def translate_to_hindi(texts: list[str], cfg: dict) -> list[str]:
     Uses IndicProcessor when installed (recommended by AI4Bharat) and otherwise
     falls back to direct tokenizer/model calls.
     """
+    from src.slm_health.compat import disable_broken_torchvision
+
+    disable_broken_torchvision()
     try:
         import torch
         from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
