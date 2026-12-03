@@ -1,5 +1,5 @@
 # Continued pretraining (CPT) on open biomedical text, then SFT from the result.
-HF_REPO: sddfhy546y/slm-med         # pushed every hour; later used as base_model
+HF_REPO: sddfhy546y/cpt_slm_model   # root = merged CausalLM; hour_*/ = adapters
 base_model: Qwen/Qwen2.5-1.5B-Instruct
 quantization:
   load_in_4bit: true

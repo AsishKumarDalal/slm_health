@@ -43,6 +43,39 @@ def load_tokenizer(name: str, **kwargs: Any):
     return tok
 
 
+def validate_causal_lm_dir(model_dir: str) -> dict:
+    """Assert ``model_dir`` is a self-contained HF causal-LM folder.
+
+    Run right before an upload: a folder without a config/weights, or with a
+    stray PEFT adapter at the root, is not loadable by
+    ``AutoModelForCausalLM.from_pretrained`` on a fresh machine.
+    Returns the parsed ``config.json``.
+    """
+    import json
+    from pathlib import Path
+
+    folder = Path(model_dir)
+    cfg_path = folder / "config.json"
+    if not cfg_path.exists():
+        raise ValueError(f"{folder} has no config.json — not an HF model folder")
+    config = json.loads(cfg_path.read_text(encoding="utf-8"))
+    arch = config.get("architectures") or []
+    if not any(str(a).endswith("ForCausalLM") for a in arch):
+        raise ValueError(
+            f"{folder}/config.json architectures={arch!r} is not a causal LM")
+    weights = ("model.safetensors", "model.safetensors.index.json",
+               "pytorch_model.bin")
+    if not any((folder / name).exists() for name in weights):
+        raise ValueError(
+            f"{folder} has no model weights (looked for {', '.join(weights)})")
+    if (folder / "adapter_config.json").exists():
+        raise ValueError(
+            f"{folder} contains a PEFT adapter; merge it before pushing")
+    if not (folder / "tokenizer_config.json").exists():
+        raise ValueError(f"{folder} has no tokenizer_config.json")
+    return config
+
+
 def merge_adapter_to_fp16(base_model: str, adapter_dir: str, out_dir: str,
                           trust_remote_code: bool = False) -> str:
     """Fold a LoRA adapter into fp16 base weights and save a normal model folder.
@@ -61,6 +94,7 @@ def merge_adapter_to_fp16(base_model: str, adapter_dir: str, out_dir: str,
     model = model.merge_and_unload()
     model.save_pretrained(out_dir, safe_serialization=True)
     load_tokenizer(base_model, trust_remote_code=trust_remote_code).save_pretrained(out_dir)
+    validate_causal_lm_dir(out_dir)  # fail here, not after a 3 GB upload
     print(f"[merge] saved fp16 model to {out_dir}")
     return out_dir
 

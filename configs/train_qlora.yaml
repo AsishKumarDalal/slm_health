@@ -1,6 +1,8 @@
 # QLoRA SFT — ONE multi-task adapter (per the brief).
 # Real run order: `python -m src.cpt_pipeline --config configs/cpt.yaml` first,
 # which writes models/slm_med. Then this pipeline trains SFT from that CPT model.
+# The pushed CPT repo `sddfhy546y/cpt_slm_model` is a drop-in replacement: it is
+# a plain merged CausalLM, so `base_model: sddfhy546y/cpt_slm_model` also works.
 # To skip CPT, change this back to Qwen/Qwen2.5-1.5B-Instruct.
 base_model: models/slm_med
 quantization:

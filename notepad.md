@@ -276,3 +276,18 @@
 - Teacher retries are now one batched second pass instead of a `generate()`
   per rejected block (the smoke rejection rate was ~15%, i.e. hundreds of
   serialised single-prompt calls). All retries keep the same "one retry" rule.
+
+## Progress 2026-12-03 (CPT artifact layout)
+- `configs/cpt.yaml` now pushes to `sddfhy546y/cpt_slm_model`. The repo ROOT is
+  a plain merged fp16 CausalLM (config.json + model.safetensors + tokenizer), so
+  both `AutoModelForCausalLM.from_pretrained(repo)` and
+  `base_model: <repo>` in the SFT pipeline load it directly.
+- Hourly CPT adapters are uploaded to subfolders `hour_01/`, `hour_02/`, ...
+  (`push_folder(..., path_in_repo=ckpt.name)`), so they no longer overwrite the
+  root model files. `delete_hour_checkpoints` also matches nested `hour_*/*`.
+- The final push uses `push_model_repo`, which clears stale root
+  `adapter_*`/`losses.json` left by an older adapter-only layout but keeps the
+  `hour_*` snapshots. `validate_causal_lm_dir` refuses to upload a folder with
+  no config/weights, a non-causal-LM architecture, or a PEFT adapter at root.
+- SFT side is unchanged: merged model → `sddfhy546y/slm-health`, hourly LoRA
+  adapters → `sddfhy546y/slm-health-adapter`.

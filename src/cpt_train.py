@@ -22,8 +22,10 @@ from src.slm_health.data_utils import (
     load_yaml, safe_num_workers, write_json,
 )
 from src.slm_health.distributed import local_rank, run_on_all_gpus, visible_gpu_count
-from src.slm_health.models import load_model, load_tokenizer, merge_adapter_to_fp16
-from src.slm_health.push import preflight_hf, push_folder
+from src.slm_health.models import (
+    load_model, load_tokenizer, merge_adapter_to_fp16, validate_causal_lm_dir,
+)
+from src.slm_health.push import preflight_hf, push_folder, push_model_repo
 from src.slm_health.training import (
     adjusted_grad_accum, effective_batch, make_hour_callback, warmup_steps_for,
 )
@@ -193,8 +195,10 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
             if clean_repo and idx == 1:
                 from src.slm_health.push import delete_hour_checkpoints
                 delete_hour_checkpoints(api, cfg["HF_REPO"])
-            # Small adapter; upload synchronously so push_seconds is measured truthfully.
-            push_folder(str(ckpt), cfg["HF_REPO"], api=api)
+            # Adapter snapshot goes in a subfolder so the repo ROOT stays a
+            # normal merged model that AutoModelForCausalLM can load.
+            push_folder(str(ckpt), cfg["HF_REPO"],
+                        path_in_repo=ckpt.name, api=api)
             push_seconds.append(round(time.monotonic() - t0, 1))
 
     warmup_steps = warmup_steps_for(
@@ -267,7 +271,10 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
             torch.cuda.empty_cache()
         merge_adapter_to_fp16(base_name, str(adapter_dir), final_dir)
         if api is not None and cfg.get("HF_REPO"):
-            push_folder(final_dir, cfg["HF_REPO"])
+            # Root becomes a plain CausalLM (config.json + weights + tokenizer)
+            # so the SFT pipeline can use `base_model: <user>/cpt_slm_model`.
+            validate_causal_lm_dir(final_dir)
+            push_model_repo(final_dir, cfg["HF_REPO"], api=api)
         fig = loss_curve(curve_points)
         if fig is not None:
             fig.savefig(runs_dir / "loss_curve.png", dpi=120)

@@ -60,7 +60,8 @@ def preflight_hf(repo_ids: str | list[str], no_hf: bool, clean_repo: bool = True
 def delete_hour_checkpoints(api, repo_id: str) -> None:
     """Remove previous ``hour_*`` snapshots (clean_repo=true, first push only)."""
     try:
-        api.delete_files(repo_id, delete_patterns=["hour_*", "runs/hour_*"])
+        api.delete_files(repo_id, delete_patterns=["hour_*", "hour_*/*",
+                                                   "runs/hour_*", "runs/hour_*/*"])
         print(f"[push] deleted previous hour_* snapshots from {repo_id}")
     except Exception as exc:
         print(f"[push] WARNING: could not clean {repo_id}: {exc}")
@@ -79,6 +80,28 @@ def push_folder(local_dir: str, repo_id: str, path_in_repo: str | None = None,
     commit = getattr(info, "commit_id", None)
     print(f"[push] {local_dir} → {repo_id}{'/' + path_in_repo if path_in_repo else ''}"
           f" ({commit})")
+    return commit
+
+
+# Files a previous adapter-only push may have left at the repo root. They must
+# not survive next to a merged model: ``AutoModelForCausalLM`` would still load,
+# but the repo claims to be a PEFT adapter as well (ambiguous for humans/tools).
+_STALE_ROOT_FILES = ("adapter_config.json", "adapter_model.safetensors",
+                     "adapter_model.bin", "losses.json")
+
+
+def push_model_repo(local_dir: str, repo_id: str, api=None) -> str | None:
+    """Upload a merged model to the repo root, clearing stale adapter files.
+
+    Only root files are touched; ``hour_*/`` adapter snapshots are preserved.
+    """
+    from huggingface_hub import HfApi
+
+    api = api or HfApi(token=load_hf_token(required=True))
+    info = api.upload_folder(folder_path=local_dir, repo_id=repo_id,
+                             delete_patterns=list(_STALE_ROOT_FILES))
+    commit = getattr(info, "commit_id", None)
+    print(f"[push] {local_dir} → {repo_id} (merged model, {commit})")
     return commit
 
 

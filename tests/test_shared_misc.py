@@ -1,7 +1,10 @@
 import os
 import sys
 
+import pytest
+
 from src.slm_health import hf_auth, progress, prompts, push
+from src.slm_health import models
 
 
 def test_prompts_are_stable_and_task1_format():
@@ -48,3 +51,39 @@ def test_cache_helpers_import_without_optional_deps():
     # these modules must import on the CPU-only dev box
     from src.slm_health import distributed, phases  # noqa: F401
     assert distributed.visible_gpu_count() >= 0
+
+
+def _write_model_dir(path, *, arch="Qwen2ForCausalLM", weights=True,
+                     adapter=False, tokenizer=True):
+    import json
+
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "config.json").write_text(json.dumps({"architectures": [arch]}))
+    if weights:
+        (path / "model.safetensors").write_bytes(b"x")
+    if tokenizer:
+        (path / "tokenizer_config.json").write_text("{}")
+    if adapter:
+        (path / "adapter_config.json").write_text("{}")
+    return path
+
+
+def test_validate_causal_lm_dir_accepts_merged_model(tmp_path):
+    good = _write_model_dir(tmp_path / "good")
+    assert models.validate_causal_lm_dir(str(good))["architectures"] == [
+        "Qwen2ForCausalLM"]
+
+
+def test_validate_causal_lm_dir_rejects_non_causal_lm(tmp_path):
+    bad = _write_model_dir(tmp_path / "bad", arch="Qwen2Model")
+    with pytest.raises(ValueError, match="not a causal LM"):
+        models.validate_causal_lm_dir(str(bad))
+
+
+def test_validate_causal_lm_dir_rejects_adapter_and_missing_weights(tmp_path):
+    adapter = _write_model_dir(tmp_path / "adapter", adapter=True)
+    with pytest.raises(ValueError, match="PEFT adapter"):
+        models.validate_causal_lm_dir(str(adapter))
+    empty = _write_model_dir(tmp_path / "empty", weights=False)
+    with pytest.raises(ValueError, match="no model weights"):
+        models.validate_causal_lm_dir(str(empty))
