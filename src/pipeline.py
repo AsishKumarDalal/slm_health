@@ -65,10 +65,15 @@ def build_phases(cfg: dict, cfg1: dict, cfg2: dict, cfg_path: str,
         build(cfg1)
 
     def data_task2() -> None:
-        from src.prep_task2 import build
+        from src.prep_task2 import build, release_teacher
 
         _ensure_mtsamples(cfg2)
-        build(cfg2, no_translate=False)
+        try:
+            build(cfg2, no_translate=False)
+        finally:
+            # The teacher (and translator) must not sit in VRAM while SFT
+            # training starts, even if the phase raised.
+            release_teacher()
 
     def data_mix() -> None:
         from src.build_task1_mix import build

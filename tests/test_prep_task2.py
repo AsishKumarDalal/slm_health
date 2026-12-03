@@ -147,3 +147,22 @@ def test_split_train_valid_test_three_way():
     assert len(train) + len(valid) + len(test) == 1000
     assert 0 < len(valid) < 100 and 0 < len(test) < 100
     assert not ({r["id"] for r in train} & {r["id"] for r in valid})
+
+
+def test_budget_capacity_scales_with_rate_and_safety():
+    assert p.budget_capacity(32, 32.0, 1.0, 1.0) == 3600
+    assert p.budget_capacity(32, 32.0, 1.0, 0.9) == 3240
+    assert p.budget_capacity(0, 1.0, 1.0) == 0
+    assert p.budget_capacity(32, 32.0, 0.0) == 0
+    # a very slow calibration still keeps the sample it already paid for
+    assert p.budget_capacity(32, 3200.0, 0.1, 0.9) == 32
+
+
+def test_partial_store_archive_on_teacher_change(tmp_path):
+    store = p.PartialStore(tmp_path / "train.jsonl")
+    store.add({"id": "a", "teacher": "old/model"})
+    moved = store.archive("old_model")
+    assert moved == str(tmp_path / "train.old_model.bak.jsonl")
+    assert store.rows == [] and store.done == set()
+    assert not store.path.exists()
+    assert (tmp_path / "train.old_model.bak.jsonl").exists()

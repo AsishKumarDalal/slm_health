@@ -291,3 +291,23 @@
   no config/weights, a non-causal-LM architecture, or a PEFT adapter at root.
 - SFT side is unchanged: merged model → `sddfhy546y/slm-health`, hourly LoRA
   adapters → `sddfhy546y/slm-health-adapter`.
+
+## Progress 2026-12-03 (fast teacher + time-budget calibration)
+- `data_task2` now uses a fast teacher profile by default: Qwen2.5-3B-Instruct,
+  4-bit, pinned to GPU 0 (`teacher.device: 0`), `batch_size: 32`,
+  `max_new_tokens: 320`. The 7B teacher at 15 s/block was ~10 h for 2361 blocks.
+  (MoE checkpoints are not actually 4-bit here: transformers 5.x stores experts
+  as fused 3D Parameters, which bitsandbytes cannot quantize, so they do not fit
+  a T4. A 3B dense model is the reliable fast path.)
+- `run_teacher` is OOM-safe: a batch that runs out of memory is split in half and
+  retried, so batch 32 is safe on a 15 GB T4.
+- Time-budget calibration (`budget:` in data_task2.yaml): generate 32 blocks,
+  measure blocks/s, then process only `max_hours * rate * safety` blocks. The
+  rest stay in `.partial/train.jsonl` for a later run. Stats record the measured
+  rate, capacity and deferred count.
+- Changing `teacher.model` archives the old partial rows to
+  `.partial/train.<model>.bak.jsonl` so the dataset is not a mix of teachers.
+- Memory release: `release_teacher` always clears the cache + `empty_cache`;
+  `translate_to_hindi` deletes the translator and frees VRAM in a `finally`;
+  `pipeline.data_task2` releases the teacher in a `finally` so an exception
+  cannot leave the 7B model resident before SFT training.

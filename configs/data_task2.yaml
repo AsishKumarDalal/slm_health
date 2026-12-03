@@ -3,11 +3,23 @@
 # in the report. `--no-teacher` exists for CPU dry-runs on the dev box.
 seed: 42
 teacher:
-  model: Qwen/Qwen2.5-7B-Instruct
+  # Fast profile: 3B dense, 4-bit, one T4, batch 32, 320 new tokens. Roughly
+  # 5x the throughput of the 7B teacher. (MoE checkpoints in transformers 5.x
+  # keep fused expert tensors as plain Parameters, so bitsandbytes does NOT
+  # quantize them — a "4-bit" MoE would still not fit a T4.)
+  model: Qwen/Qwen2.5-3B-Instruct
+  device: 0                     # pin to GPU 0; no cross-GPU pipeline split
   load_in_4bit: true
-  max_new_tokens: 512
+  max_new_tokens: 320
   temperature: 0.2
-  batch_size: 4
+  batch_size: 32                # OOM-safe: run_teacher halves a batch and retries
+budget:
+  # The Kaggle session is ~11h. Process a calibration sample, measure the real
+  # blocks/s, then generate only what fits in this budget. Deferred blocks stay
+  # in data/processed/task2/.partial/train.jsonl for a later run.
+  max_hours: 1.0
+  calibrate_blocks: 32
+  safety: 0.9
 translator:
   model: ai4bharat/indictrans2-en-indic-dist-200M
   target_lang: hin_Deva          # Hindi; swap to guj_Gujr for Gujarati
