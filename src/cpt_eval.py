@@ -37,7 +37,9 @@ def evaluate(cfg: dict, no_hf: bool = False) -> dict:
     rows = read_jsonl(cfg["data"]["test"])
     assert rows, "CPT test split is empty — run cpt_prep"
     max_length = int(cfg.get("training", {}).get("max_length", 1024))
-    batch_size = 8
+    # A full fp16 1.5B model plus 8 x 1024-token fp32 logits (~5 GiB) OOMs a T4;
+    # 4 is still ~4x faster than 1 and leaves room for the logits.
+    batch_size = int(cfg.get("training", {}).get("eval_batch", 4))
     total_loss, total_tokens = 0.0, 0.0
     for start in range(0, len(rows), batch_size):
         texts = [r["text"] for r in rows[start:start + batch_size]]

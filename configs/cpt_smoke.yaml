@@ -1,0 +1,41 @@
+# Tiny end-to-end CPT smoke test: 24 synthetic abstracts, 1 epoch, 2xT4.
+# HF_REPO is a deliberate placeholder; run with --no-hf and nothing is uploaded.
+HF_REPO: you/slm-med-smoke
+base_model: Qwen/Qwen2.5-0.5B-Instruct
+quantization:
+  load_in_4bit: true
+  quant_type: nf4
+  double_quant: true
+  compute: fp16
+lora:
+  r: 4
+  alpha: 8
+  dropout: 0.05
+  target_modules: all-linear
+training:
+  lr: 0.0001
+  scheduler: cosine
+  warmup_ratio: 0.0
+  epochs: 1
+  per_device_batch: 1
+  per_device_eval_batch: 2
+  eval_max_rows: 512
+  eval_accumulation_steps: 1
+  grad_accum: 1
+  max_length: 128
+  gradient_checkpointing: true
+  seed: 42
+  max_hours: 0.25
+  push_every_hours: 100
+  clean_repo: false
+  eval_steps: 4
+  logging_steps: 1
+  eval_batch: 2
+data:
+  raw_dir: data/raw/pubmed_smoke
+  train: data/processed/cpt_smoke/train.jsonl
+  val: data/processed/cpt_smoke/val.jsonl
+  test: data/processed/cpt_smoke/test.jsonl
+  min_chars: 200
+  split: [0.7, 0.15, 0.15]
+  max_shards: 1

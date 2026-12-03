@@ -1,5 +1,5 @@
 # Continued pretraining (CPT) on open biomedical text, then SFT from the result.
-HF_REPO: you/slm_med                # pushed every hour; later used as base_model
+HF_REPO: sddfhy546y/slm-med         # pushed every hour; later used as base_model
 base_model: Qwen/Qwen2.5-1.5B-Instruct
 quantization:
   load_in_4bit: true
@@ -17,6 +17,9 @@ training:
   warmup_ratio: 0.03
   epochs: 1
   per_device_batch: 2   # T4-safe; effective batch stays 2x8x2 = 32
+  per_device_eval_batch: 2  # eval batch 8 OOMs a 15 GB T4 (fp32 logits)
+  eval_max_rows: 512        # 1% val is ~24k docs; 512 is enough for model selection
+  eval_batch: 4             # one-shot cpt_eval: no training model in VRAM
   grad_accum: 8
   max_length: 1024
   gradient_checkpointing: true

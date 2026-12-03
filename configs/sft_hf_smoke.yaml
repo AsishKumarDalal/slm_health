@@ -1,0 +1,53 @@
+# HF-PUSH smoke test — a copy of configs/sft_smoke.yaml with real repo ids.
+# Separate file on purpose: configs/train_qlora.yaml (real) and
+# configs/sft_smoke.yaml (local-only) are never edited for an upload test.
+# Run WITHOUT --no-hf:
+#   python -m src.pipeline --config configs/sft_hf_smoke.yaml \
+#     --data-task1-config configs/data_task1_smoke.yaml \
+#     --data-task2-config configs/data_task2_smoke.yaml
+base_model: Qwen/Qwen2.5-0.5B-Instruct
+quantization:
+  load_in_4bit: true
+  quant_type: nf4
+  double_quant: true
+  compute: fp16
+lora:
+  r: 4
+  alpha: 8
+  dropout: 0.05
+  target_modules: all-linear
+training:
+  lr: 5.0e-5
+  scheduler: cosine
+  warmup_ratio: 0.0
+  epochs: 1
+  per_device_batch: 1
+  per_device_eval_batch: 1
+  eval_accumulation_steps: 1
+  eval_max_rows: 512
+  grad_accum: 1
+  max_length: 256
+  seed: 42
+  eval_steps: 3
+  logging_steps: 1
+  save_steps: 3
+  save_total_limit: 2
+data:
+  task1: data/processed/task1/train.jsonl
+  task2: data/processed/task2/train.jsonl
+  task1_token_share: 0.5
+  task1_val: data/processed/task1/valid.jsonl
+  task1_test: data/processed/task1/test.jsonl
+  task2_val: data/processed/task2/valid.jsonl
+  task2_test: data/processed/task2/test.jsonl
+output: adapters/slm-health-smoke
+pipeline:
+  HF_REPO_model: sddfhy546y/slm-health-smoke
+  HF_REPO_ADAPTERS: sddfhy546y/slm-health-smoke-adapter
+  push_every_hours: 0.001   # tiny so the smoke run exercises the adapter push
+  max_hours: 0.25
+  clean_repo: false         # never delete anything in a repo we did not create
+confidence:
+  threshold: 0.0
+efficiency:
+  tokens: 16

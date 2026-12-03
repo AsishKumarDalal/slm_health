@@ -290,6 +290,10 @@ def build(config: dict, regenerate_c2: bool = False, dry_run: bool = False,
     paths = config["paths"]
     seed = int(config.get("seed", 42))
     task1_dir = Path(paths["out_dir"])
+    c3_path = Path(paths.get("c3", "data/raw/c3_authored.jsonl"))
+    seeds_path = Path(paths.get("reference_abbrevs",
+                                "data/raw/reference_abbrevs.jsonl"))
+    test_path = Path(paths.get("indian_100", "data/eval/indian_100.jsonl"))
 
     medal = read_jsonl(task1_dir / "medal_train.jsonl")
     assert medal, f"{task1_dir / 'medal_train.jsonl'} is empty — run prep_task1"
@@ -300,13 +304,12 @@ def build(config: dict, regenerate_c2: bool = False, dry_run: bool = False,
     if not c1:
         print(f"[mix] WARNING: {c1_path} missing — C1 channel empty")
 
-    c3 = [ensure_chat(row) for row in read_jsonl("data/raw/c3_authored.jsonl")]
-    assert c3, "data/raw/c3_authored.jsonl is empty"
+    c3 = [ensure_chat(row) for row in read_jsonl(c3_path)]
+    assert c3, f"{c3_path} is empty"
 
-    seeds = read_jsonl("data/raw/reference_abbrevs.jsonl") if Path(
-        "data/raw/reference_abbrevs.jsonl").exists() else []
+    seeds = read_jsonl(seeds_path) if seeds_path.exists() else []
     if not seeds:
-        print("[mix] WARNING: no data/raw/reference_abbrevs.jsonl — C2 channel empty")
+        print(f"[mix] WARNING: no {seeds_path} — C2 channel empty")
 
     cache_dir = task1_dir / ".partial" / "c2"
     if regenerate_c2 and cache_dir.exists():
@@ -324,14 +327,17 @@ def build(config: dict, regenerate_c2: bool = False, dry_run: bool = False,
         c2, c2_stats = result["rows"], result["stats"]
         write_json(task1_dir / "c2_stats.json", c2_stats)
         write_jsonl(result["audit"], task1_dir / "c2_audit_sample.jsonl")
+        from src.prep_task2 import release_teacher
+
+        release_teacher()
     elif seeds:
         for path in sorted(cache_dir.glob("*.jsonl")):
             c2.extend(read_jsonl(path))
         c2_stats = {"rows": len(c2), "cached": len(list(cache_dir.glob("*.jsonl")))}
 
     c2 = [ensure_chat(row) for row in c2]
-    test_items = read_jsonl("data/eval/indian_100.jsonl")
-    assert len(test_items) == 100, "the frozen Indian-100 set must have 100 rows"
+    test_items = read_jsonl(test_path)
+    assert len(test_items) == 100, f"the frozen Indian-100 set must have 100 rows ({test_path})"
 
     mixed, stats = merge_mix(medal, c1, c2, c3, seed=seed,
                              shorthand_share=float(

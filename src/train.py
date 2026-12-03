@@ -89,10 +89,14 @@ def mix_by_token_share(task1: list[dict], task2: list[dict], share: float,
     total = sum1 + sum2
     target1 = share * total
 
+    # Trim the *larger* side down to the smaller side's actual budget. Using
+    # ``share * total`` here is wrong when the smaller side cannot grow (e.g. a
+    # tiny smoke corpus): it leaves the mix at 30/70 instead of ~50/50.
     if sum1 > target1:
+        target1 = (sum2 * share / (1.0 - share)) if share < 1 else sum1
         t1, sum1 = trim_to_budget(t1, c1, int(target1))
     else:
-        target2 = (target1 * (1.0 - share) / share) if share > 0 else sum2
+        target2 = (sum1 * (1.0 - share) / share) if share > 0 else sum2
         t2, sum2 = trim_to_budget(t2, c2, int(target2))
 
     rows = t1 + t2
@@ -143,6 +147,7 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     seed = int(tcfg.get("seed", 42))
     n_gpus = max(1, visible_gpu_count())
     per_device = int(tcfg.get("per_device_batch", 2))
+    per_device_eval = int(tcfg.get("per_device_eval_batch", 1))
     grad_accum = adjusted_grad_accum(int(tcfg.get("grad_accum", 4)), n_gpus)
     max_hours = float(pcfg.get("max_hours", 11.0))
     push_every = float(pcfg.get("push_every_hours", 1))
@@ -167,15 +172,23 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     ds_train = _dataset(mixed, tok, max_length)
     val1 = _dataset(read_jsonl(cfg["data"]["task1_val"]), tok, max_length)
     val2 = _dataset(read_jsonl(cfg["data"]["task2_val"]), tok, max_length)
+    # Periodic val is for checkpoint comparison; a few hundred rows is enough.
+    eval_max_rows = int(tcfg.get("eval_max_rows", 512))
+    if eval_max_rows > 0:
+        val1 = val1.select(range(min(len(val1), eval_max_rows)))
+        val2 = val2.select(range(min(len(val2), eval_max_rows)))
     test1 = _dataset(read_jsonl(cfg["data"]["task1_test"]), tok, max_length)
     test2 = _dataset(read_jsonl(cfg["data"]["task2_test"]), tok, max_length)
 
     qcfg = cfg.get("quantization", {})
+    # DDP: every worker must own exactly one GPU. ``device_map="auto"`` would
+    # let each worker claim both T4s and double-allocate VRAM.
+    device_map = {"": local_rank()} if torch.cuda.is_available() else None
     model = load_model(
         base_name, load_in_4bit=bool(qcfg.get("load_in_4bit", True)),
         quant_type=str(qcfg.get("quant_type", "nf4")),
         double_quant=bool(qcfg.get("double_quant", True)),
-        compute=str(qcfg.get("compute", "fp16")))
+        compute=str(qcfg.get("compute", "fp16")), device_map=device_map)
     model = prepare_model_for_kbit_training(model)
     model = get_peft_model(model, LoraConfig(
         r=int(lcfg.get("r", 16)), lora_alpha=int(lcfg.get("alpha", 32)),
@@ -211,12 +224,17 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         output_dir=str(runs_dir),
         num_train_epochs=float(tcfg.get("epochs", 2)),
         per_device_train_batch_size=per_device,
+        # Eval defaults to 8 in Transformers, which OOMs a T4: 8 x 2048 tokens x
+        # 152k vocab fp32 logits is ~10 GiB on top of the 4-bit training model.
+        per_device_eval_batch_size=per_device_eval,
+        eval_accumulation_steps=int(tcfg.get("eval_accumulation_steps", 1)),
+        prediction_loss_only=True,
         gradient_accumulation_steps=grad_accum,
         learning_rate=float(tcfg.get("lr", 2e-4)),
         lr_scheduler_type=tcfg.get("scheduler", "cosine"),
         warmup_steps=warmup_steps,
         eval_steps=int(tcfg.get("eval_steps", 100)),
-        logging_steps=10,
+        logging_steps=int(tcfg.get("logging_steps", 10)),
         save_strategy="no",
         fp16=torch.cuda.is_available(),
         gradient_checkpointing=True,
@@ -257,11 +275,12 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
 
     train_loss = next((h.get("loss") for h in reversed(trainer.state.log_history)
                        if "loss" in h), None)
-    val1_loss = val1_m.get("task1_eval_loss")
-    val2_loss = val2_m.get("task2_eval_loss")
+    # ``metric_key_prefix="task1"`` yields ``task1_loss`` (not ``task1_eval_loss``).
+    val1_loss = val1_m.get("task1_loss")
+    val2_loss = val2_m.get("task2_loss")
     val_loss = ((val1_loss or 0) + (val2_loss or 0)) / 2 if (val1_loss or val2_loss) else None
-    test1_loss = test1_m.get("task1_eval_loss")
-    test2_loss = test2_m.get("task2_eval_loss")
+    test1_loss = test1_m.get("task1_loss")
+    test2_loss = test2_m.get("task2_loss")
     test_loss = ((test1_loss or 0) + (test2_loss or 0)) / 2 if (test1_loss or test2_loss) else None
     total_train_tokens = sum(len(row["input_ids"]) for row in ds_train)
     tokens_per_sec = (total_train_tokens * float(tcfg.get("epochs", 2)) /

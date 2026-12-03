@@ -1,0 +1,47 @@
+# Tiny QLoRA SFT config for end-to-end smoke testing only.
+# HF_REPO ids are deliberate placeholders; run with --no-hf, nothing is uploaded.
+base_model: Qwen/Qwen2.5-0.5B-Instruct
+quantization:
+  load_in_4bit: true
+  quant_type: nf4
+  double_quant: true
+  compute: fp16
+lora:
+  r: 4
+  alpha: 8
+  dropout: 0.05
+  target_modules: all-linear
+training:
+  lr: 5.0e-5
+  scheduler: cosine
+  warmup_ratio: 0.0
+  epochs: 1
+  per_device_batch: 1
+  per_device_eval_batch: 1
+  eval_accumulation_steps: 1
+  grad_accum: 1
+  max_length: 256
+  seed: 42
+  eval_steps: 3
+  logging_steps: 1
+  save_steps: 3
+  save_total_limit: 2
+data:
+  task1: data/processed/task1/train.jsonl
+  task2: data/processed/task2/train.jsonl
+  task1_token_share: 0.5
+  task1_val: data/processed/task1/valid.jsonl
+  task1_test: data/processed/task1/test.jsonl
+  task2_val: data/processed/task2/valid.jsonl
+  task2_test: data/processed/task2/test.jsonl
+output: adapters/slm-health-smoke
+pipeline:
+  HF_REPO_model: you/slm-health-smoke
+  HF_REPO_ADAPTERS: you/slm-health-smoke-adapter
+  push_every_hours: 100
+  max_hours: 0.25
+  clean_repo: false
+confidence:
+  threshold: 0.0
+efficiency:
+  tokens: 16        # smoke: just prove generation + measurement work

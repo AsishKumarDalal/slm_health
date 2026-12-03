@@ -125,9 +125,15 @@ def build_phases(cfg: dict, cfg1: dict, cfg2: dict, cfg_path: str,
             inputs=[task1_dir / "medal_train.jsonl",
                     task1_dir / "from_task2.jsonl"],
             outputs=[task1_dir / "train.jsonl", task1_dir / "mix_stats.json"],
-            external_inputs=[Path("data/eval/indian_100.jsonl"),
-                             Path("data/raw/c3_authored.jsonl"),
-                             Path("data/raw/reference_abbrevs.jsonl")],
+            # Paths follow the Task-1 config so a smoke/renamed corpus works.
+            # reference_abbrevs is optional: without it the C2 channel is empty.
+            external_inputs=[Path(p1.get("indian_100", "data/eval/indian_100.jsonl")),
+                             Path(p1.get("c3", "data/raw/c3_authored.jsonl"))]
+                            + ([Path(p1.get("reference_abbrevs",
+                                            "data/raw/reference_abbrevs.jsonl"))]
+                               if Path(p1.get("reference_abbrevs",
+                                              "data/raw/reference_abbrevs.jsonl")).exists()
+                               else []),
         ),
         Phase(
             name="model_sft", stage="model", run=model_sft,

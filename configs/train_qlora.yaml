@@ -1,5 +1,8 @@
 # QLoRA SFT — ONE multi-task adapter (per the brief).
-base_model: Qwen/Qwen2.5-1.5B-Instruct   # or models/slm_med (local CPT) / <you>/slm_med (HF)
+# Real run order: `python -m src.cpt_pipeline --config configs/cpt.yaml` first,
+# which writes models/slm_med. Then this pipeline trains SFT from that CPT model.
+# To skip CPT, change this back to Qwen/Qwen2.5-1.5B-Instruct.
+base_model: models/slm_med
 quantization:
   load_in_4bit: true
   quant_type: nf4
@@ -16,6 +19,8 @@ training:
   warmup_ratio: 0.03
   epochs: 2
   per_device_batch: 2
+  per_device_eval_batch: 1  # 2048-token eval batch >1 OOMs a 15 GB T4
+  eval_max_rows: 512
   grad_accum: 4        # 2 GPUs: 2x4x2 = 16; the script doubles to 8 on 1 GPU
   max_length: 2048
   seed: 42
@@ -26,14 +31,14 @@ data:
   task1: data/processed/task1/train.jsonl
   task2: data/processed/task2/train.jsonl
   task1_token_share: 0.5
-  task1_val: data/processed/task1/val.jsonl
+  task1_val: data/processed/task1/valid.jsonl
   task1_test: data/processed/task1/test.jsonl
-  task2_val: data/processed/task2/val.jsonl
+  task2_val: data/processed/task2/valid.jsonl
   task2_test: data/processed/task2/test.jsonl
 output: adapters/slm-health
 pipeline:
-  HF_REPO_model: you/slm-health
-  HF_REPO_ADAPTERS: you/slm-health-adapter
+  HF_REPO_model: sddfhy546y/slm-health
+  HF_REPO_ADAPTERS: sddfhy546y/slm-health-adapter
   push_every_hours: 1
   max_hours: 11.0
   clean_repo: true

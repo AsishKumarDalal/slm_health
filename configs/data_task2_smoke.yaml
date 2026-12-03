@@ -1,0 +1,29 @@
+# Tiny Task-2 data prep for the SFT smoke run: 12 notes, tiny teacher, no Hindi.
+seed: 42
+teacher:
+  model: Qwen/Qwen2.5-1.5B-Instruct
+  load_in_4bit: true
+  max_new_tokens: 256
+  temperature: 0.2
+  batch_size: 4
+translator:
+  model: ai4bharat/indictrans2-en-indic-dist-200M
+  target_lang: hin_Deva
+  enabled: false
+paths:
+  raw: data/raw/mtsamples_smoke/mtsamples.csv
+  out_dir: data/processed/task2
+  task1_dir: data/processed/task1
+  gold_units: data/gold_units.jsonl
+filters:
+  min_block_tokens: 30
+  max_block_tokens: 200
+  require_any:
+    - take
+    - return if
+    - follow up
+    - dosage
+  dose_pattern: '\\d+\\s?(mg|mcg|ml|tabs?)'
+audit:
+  fraction: 0.10
+  stratify_by: medical_specialty

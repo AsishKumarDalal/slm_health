@@ -1,0 +1,19 @@
+# Tiny Task-1 data prep for the SFT smoke run.
+seed: 42
+paths:
+  raw_train: data/raw/medal_smoke/train.csv
+  raw_valid: data/raw/medal_smoke/valid.csv
+  raw_test: data/raw/medal_smoke/test.csv
+  out_dir: data/processed/task1
+  eval_dir: data/eval/medal_500slice
+  # smoke-only overrides used by build_task1_mix (see plan/code.md)
+  c3: data/raw/c3_smoke.jsonl
+  reference_abbrevs: data/raw/reference_abbrevs_smoke.jsonl   # absent: C2 skipped
+  indian_100: data/eval/indian_100.jsonl
+targets:
+  train: 20
+  valid: 4
+  test: 6
+bench_slice:
+  start: 0
+  end: 3

@@ -21,12 +21,13 @@ from src.slm_health.push import preflight_hf
 
 def _paths(cfg: dict) -> dict:
     data = cfg.get("data", {})
+    train = data.get("train", "data/processed/cpt/train.jsonl")
     return {
         "raw_dir": data.get("raw_dir", "data/raw/pubmed"),
-        "train": data.get("train", "data/processed/cpt/train.jsonl"),
+        "train": train,
         "val": data.get("val", "data/processed/cpt/val.jsonl"),
         "test": data.get("test", "data/processed/cpt/test.jsonl"),
-        "stats": "data/processed/cpt/cpt_stats.json",
+        "stats": data.get("stats", str(Path(train).parent / "cpt_stats.json")),
         "max_shards": data.get("max_shards", 6),
         "model": "models/slm_med",
         "log": "results/cpt_log.json",
@@ -54,10 +55,14 @@ def build_phases(cfg: dict, cfg_path: str, no_hf: bool, api) -> list[Phase]:
         from src.cpt_prep import build
 
         _ensure_pubmed(Path(p["raw_dir"]))
+        data_cfg = cfg.get("data", {})
+        split = tuple(float(x) for x in data_cfg.get("split", [0.98, 0.01, 0.01]))
         build(raw_dir=p["raw_dir"], out_dir=Path(p["train"]).parent,
-              min_chars=int(cfg.get("data", {}).get("min_chars", 200)),
+              min_chars=int(data_cfg.get("min_chars", 200)),
               seed=int(cfg.get("training", {}).get("seed", 42)),
-              max_shards=p["max_shards"])
+              max_shards=p["max_shards"], split=split,
+              tokenizer_name=str(cfg.get("base_model",
+                                         "Qwen/Qwen2.5-1.5B-Instruct")))
 
     def run_model() -> None:
         from src.cpt_train import train

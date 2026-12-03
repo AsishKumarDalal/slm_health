@@ -1,0 +1,4 @@
+{"id": "c3_smoke_1", "task": "task1", "source": "c3_authored", "abbr": "OD", "ambiguous": true, "context": "OPD order: Tab doxycycline 100 mg OD with water.", "gold": "once daily"}
+{"id": "c3_smoke_2", "task": "task1", "source": "c3_authored", "abbr": "BD", "ambiguous": true, "context": "Prescription: Tab metformin 500 mg BD after food.", "gold": "twice daily"}
+{"id": "c3_smoke_3", "task": "task1", "source": "c3_authored", "abbr": "HS", "ambiguous": true, "context": "Night order: Tab atorvastatin 10 mg HS at bedtime.", "gold": "at bedtime"}
+{"id": "c3_smoke_4", "task": "task1", "source": "c3_authored", "abbr": "SOS", "ambiguous": true, "context": "Take Tab paracetamol 500 mg SOS for fever.", "gold": "when needed"}

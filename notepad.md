@@ -227,3 +227,42 @@
   (`sys.modules['torchvision'] = None`) and calling `prep_task2.run_teacher`:
   `load_tokenizer` + `load_model` succeed and generation returns. Added unit
   tests for `detach`. Full suite: 149 passed, 1 skipped.
+
+## GPU verification 2026-12-03 (2×T4 Kaggle box)
+- Box: 2×Tesla T4 (15.36 GB each), torch 2.11.0+cu130, transformers 5.20.2,
+  peft 0.21.2, datasets 4.8.5, bitsandbytes 0.50.2.
+- OOM fix: eval batch no longer defaults to 8. CPT/SFT set
+  `per_device_eval_batch` (CPT 2, SFT 1), `eval_accumulation_steps=1`,
+  `prediction_loss_only=True`, and periodic val is capped by `eval_max_rows`
+  (512). Both smoke pipelines train/eval OOM-free at ~1.1–1.4 GB peak.
+- `torchao 0.10.0` is incompatible with `peft 0.21.2` inside
+  `PeftModel.from_pretrained` ("only versions above 0.16.0 are supported").
+  Uninstalled it; the CPT fp16 merge is green again.
+- Smoke configs (main configs keep real values): `configs/cpt_smoke.yaml`,
+  `configs/sft_smoke.yaml`, `configs/data_task{1,2}_smoke.yaml`; fixtures in
+  `data/raw/*_smoke` (24 pubmed abstracts, 24 MTSamples notes, 40 MeDAL rows).
+- HF push verified 2026-12-03: token loads from Kaggle secrets, `whoami` =
+  `sddfhy546y`. Self-contained upload configs are `configs/cpt_hf_smoke.yaml`
+  and `configs/sft_hf_smoke.yaml`; repos `sddfhy546y/slm-med-smoke` and
+  `sddfhy546y/slm-health-smoke[-adapter]`. `clean_repo: false` for test repos.
+- Bugs found by the smoke runs (all fixed): CPT phase declared the wrong
+  `cpt_stats.json` path; SFT read `task1_eval_loss` while Transformers emits
+  `task1_loss`; the token mixer used `share*total` even when the smaller side
+  could not grow (mix was 30/70, now ~50/50); `configs/train_qlora.yaml`
+  pointed at `val.jsonl` but prep writes `valid.jsonl`.
+- HF push smoke (2026-12-03) is fully green: CPT uploaded `hour_01`/`hour_02`
+  adapters + merged model to `sddfhy546y/slm-med-smoke`; SFT uploaded
+  `hour_01..06` adapters to `sddfhy546y/slm-health-smoke-adapter` and the merged
+  model to `sddfhy546y/slm-health-smoke`. Repos are public (hub default).
+  The SFT rerun also confirmed the loss-key fix (val/test losses populated) and
+  the mixer fix (actual token share 0.5006 vs target 0.5).
+- Real configs prepared for the production run (2026-12-03): `configs/cpt.yaml`
+  now pushes to `sddfhy546y/slm-med`; `configs/train_qlora.yaml` uses
+  `base_model: models/slm_med` (run CPT first) and pushes the merged SFT model to
+  `sddfhy546y/slm-health` plus hourly adapters to
+  `sddfhy546y/slm-health-adapter`. Smoke outputs (`models/slm_med` 0.5B,
+  `merged_model/`) were deleted so a real run starts clean and a premature SFT
+  run fails loudly instead of using the smoke checkpoint.
+- `cpt_prep` now deletes per-shard `.partial` files after the streaming split
+  succeeds (only for >200k rows, so small tests keep them). Without this the
+  real CPT corpus was stored twice (~2 GB wasted on a 20 GB volume).

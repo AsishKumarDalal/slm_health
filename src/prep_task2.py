@@ -252,18 +252,43 @@ class PartialStore:
 # --------------------------------------------------------------------------- #
 # GPU: teacher + translator
 # --------------------------------------------------------------------------- #
+_TEACHER_CACHE: dict[tuple[str, bool], tuple] = {}
+
+
+def _load_teacher(model_name: str, load_in_4bit: bool):
+    """Load the teacher once; retries reuse the same weights (not 1 load each)."""
+    key = (model_name, load_in_4bit)
+    if key not in _TEACHER_CACHE:
+        from src.slm_health.models import load_model, load_tokenizer
+
+        tok = load_tokenizer(model_name)
+        tok.padding_side = "left"
+        model = load_model(model_name, load_in_4bit=load_in_4bit, compute="fp16")
+        _TEACHER_CACHE[key] = (tok, model)
+    return _TEACHER_CACHE[key]
+
+
+def release_teacher() -> None:
+    """Free the teacher before the next phase starts (the parent process holds it)."""
+    if not _TEACHER_CACHE:
+        return
+    _TEACHER_CACHE.clear()
+    import gc
+
+    import torch
+
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
 def run_teacher(prompts: list[str], cfg: dict) -> list[str]:
     """Batch-generate with the named open-weight teacher (GPU only)."""
     import torch
 
-    from src.slm_health.models import load_model, load_tokenizer
-
     tcfg = cfg.get("teacher", {})
-    tok = load_tokenizer(tcfg.get("model", "Qwen/Qwen2.5-7B-Instruct"))
-    tok.padding_side = "left"
-    model = load_model(tcfg.get("model", "Qwen/Qwen2.5-7B-Instruct"),
-                       load_in_4bit=bool(tcfg.get("load_in_4bit", True)),
-                       compute="fp16")
+    model_name = tcfg.get("model", "Qwen/Qwen2.5-7B-Instruct")
+    tok, model = _load_teacher(model_name, bool(tcfg.get("load_in_4bit", True)))
     batch_size = int(tcfg.get("batch_size", 4))
     max_new = int(tcfg.get("max_new_tokens", 512))
     temperature = float(tcfg.get("temperature", 0.2))
@@ -524,6 +549,7 @@ def build(config: dict, limit: int | None = None, dry_run: bool = False,
         "c1_triples": len(c1_all), "gold_unit_rows": len(units_all),
     })
     write_json(out_dir / "stats.json", stats)
+    release_teacher()
     print(f"[task2] accepted={len(clean)} train={len(train)} valid={len(valid)} "
           f"c1={len(c1_all)} rejected={dict(rejected)}")
     return stats

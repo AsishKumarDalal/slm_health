@@ -26,3 +26,7 @@ venv/
 # os / editor
 .DS_Store
 *.swp
+
+# generated eval artifacts (prep/eval regenerate these)
+data/eval/medal_500slice/
+data/gold_units.jsonl

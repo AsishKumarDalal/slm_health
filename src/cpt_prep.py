@@ -164,7 +164,8 @@ def build(raw_dir: str | Path = "data/raw/pubmed",
           min_chars: int = DEFAULTS["min_chars"],
           split: tuple[float, float, float] = DEFAULTS["split"],
           seed: int = 42,
-          max_shards: int | None = DEFAULTS["max_shards"]) -> dict:
+          max_shards: int | None = DEFAULTS["max_shards"],
+          tokenizer_name: str = "Qwen/Qwen2.5-1.5B-Instruct") -> dict:
     started = time.time()
     raw_dir, out_dir = Path(raw_dir), Path(out_dir)
     partial = out_dir / ".partial"
@@ -179,7 +180,7 @@ def build(raw_dir: str | Path = "data/raw/pubmed",
                          "python -m src.download_data --with-cpt")
     raw_shards = all_raw_shards if max_shards is None else all_raw_shards[:max_shards]
 
-    tokenizer = make_tokenizer()
+    tokenizer = make_tokenizer(tokenizer_name)
     if tokenizer is None:
         print("[cpt_prep] tokenizer unavailable — counting whitespace tokens")
 
@@ -201,6 +202,11 @@ def build(raw_dir: str | Path = "data/raw/pubmed",
         streamed = stream_split(processed_paths, out_dir, split, seed)
         row_counts, token_counts = streamed["rows"], streamed["tokens"]
         total_tokens = sum(token_counts.values())
+        # The final splits are on disk now. Keep the per-shard partials only for
+        # small runs/tests; a real corpus would otherwise be stored twice and
+        # can exhaust the 20 GB /kaggle/working volume.
+        for path in processed_paths:
+            path.unlink(missing_ok=True)
     else:
         rows: list[dict] = []
         for path in processed_paths:
@@ -241,9 +247,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--max-shards", type=int, default=DEFAULTS["max_shards"],
                         help="use only the first N sorted shard_*.jsonl inputs (default: 6)")
+    parser.add_argument("--tokenizer", default="Qwen/Qwen2.5-1.5B-Instruct",
+                        help="tokenizer used only for token statistics")
     args = parser.parse_args(argv)
     build(args.raw_dir, args.out_dir, args.min_chars, DEFAULTS["split"], args.seed,
-          max_shards=args.max_shards)
+          max_shards=args.max_shards, tokenizer_name=args.tokenizer)
     return 0
 
 

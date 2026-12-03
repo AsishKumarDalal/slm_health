@@ -135,6 +135,8 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     seed = int(tcfg.get("seed", 42))
     n_gpus = max(1, visible_gpu_count())
     per_device = int(tcfg.get("per_device_batch", 4))
+    per_device_eval = int(tcfg.get("per_device_eval_batch", 2))
+    eval_max_rows = int(tcfg.get("eval_max_rows", 512))
     grad_accum = adjusted_grad_accum(int(tcfg.get("grad_accum", 4)), n_gpus)
     max_hours = float(tcfg.get("max_hours", 11.0))
     push_every = float(tcfg.get("push_every_hours", 1))
@@ -147,6 +149,10 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     train_ds = load_cpt_dataset(cfg["data"]["train"])
     val_ds = load_cpt_dataset(cfg["data"]["val"])
     assert len(train_ds) and len(val_ds), "CPT train/val splits are empty — run cpt_prep"
+    # 1% of a 2.4M corpus is ~24k docs: far more than needed to compare runs,
+    # and at ~1 step/s that would dominate the GPU budget.
+    if eval_max_rows > 0:
+        val_ds = val_ds.select(range(min(len(val_ds), eval_max_rows)))
 
     qcfg = cfg.get("quantization", {})
     # DDP: every worker must own exactly one GPU. ``device_map="auto"`` would
@@ -198,12 +204,17 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         output_dir=str(runs_dir),
         num_train_epochs=float(tcfg.get("epochs", 1)),
         per_device_train_batch_size=per_device,
+        # Eval defaults to 8 in Transformers, which OOMs a T4: 8 x 1024 tokens x
+        # 152k vocab fp32 logits is ~5 GiB on top of the 4-bit training model.
+        per_device_eval_batch_size=per_device_eval,
+        eval_accumulation_steps=int(tcfg.get("eval_accumulation_steps", 1)),
+        prediction_loss_only=True,
         gradient_accumulation_steps=grad_accum,
         learning_rate=float(tcfg.get("lr", 1e-4)),
         lr_scheduler_type=tcfg.get("scheduler", "cosine"),
         warmup_steps=warmup_steps,
         eval_steps=int(tcfg.get("eval_steps", 200)),
-        logging_steps=10,
+        logging_steps=int(tcfg.get("logging_steps", 10)),
         save_strategy="no",
         fp16=torch.cuda.is_available(),
         gradient_checkpointing=grad_ckpt,
