@@ -758,6 +758,18 @@ def _accept(block: dict, reply: str, config: dict,
         extract_content_units(block["text"])
 
 
+def _ensure_mtsamples(cfg: dict) -> None:
+    """Download MTSamples on first direct CLI use (pipeline does this too)."""
+    target = Path(cfg["paths"]["raw"])
+    if target.exists() and target.stat().st_size > 0:
+        return
+    from src.download_data import MTSAMPLES, download_mtsamples
+
+    print(f"[task2] MTSamples missing at {target} — downloading from "
+          f"{MTSAMPLES['url']}", flush=True)
+    download_mtsamples(target.parent.parent, out_dir=target.parent)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="MTSamples -> Task-2 pairs")
     parser.add_argument("--config", default="configs/data_task2.yaml")
@@ -766,8 +778,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="CPU: print counts and exit without loading a model")
     parser.add_argument("--no-translate", action="store_true")
     args = parser.parse_args(argv)
+    config = load_yaml(args.config)
     try:
-        build(load_yaml(args.config), limit=args.limit, dry_run=args.dry_run,
+        if not args.dry_run:
+            _ensure_mtsamples(config)
+        build(config, limit=args.limit, dry_run=args.dry_run,
               no_translate=args.no_translate)
     finally:
         release_teacher()
