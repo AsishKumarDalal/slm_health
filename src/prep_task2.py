@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Iterable
 
 from src.slm_health.data_utils import load_yaml, read_jsonl, write_json, write_jsonl
+from src.slm_health.progress import doc_bar
 from src.slm_health.prompts import TEACHER_TASK2_PROMPT, task2_messages
 from src.slm_health.validators import dose_integrity
 
@@ -282,33 +283,50 @@ def release_teacher() -> None:
         torch.cuda.empty_cache()
 
 
-def run_teacher(prompts: list[str], cfg: dict) -> list[str]:
-    """Batch-generate with the named open-weight teacher (GPU only)."""
+def run_teacher(prompts: list[str], cfg: dict,
+                desc: str = "teacher") -> list[str]:
+    """Batch-generate with the named open-weight teacher (GPU only).
+
+    Uses the shared ``doc_bar`` (``tqdm.auto``) so the same bar renders in a
+    terminal and as a widget in a notebook. The bar counts *blocks*, not
+    batches, which matches the unit shown by the other data phases.
+    """
     import torch
 
     tcfg = cfg.get("teacher", {})
     model_name = tcfg.get("model", "Qwen/Qwen2.5-7B-Instruct")
-    tok, model = _load_teacher(model_name, bool(tcfg.get("load_in_4bit", True)))
+    load_in_4bit = bool(tcfg.get("load_in_4bit", True))
     batch_size = int(tcfg.get("batch_size", 4))
     max_new = int(tcfg.get("max_new_tokens", 512))
     temperature = float(tcfg.get("temperature", 0.2))
 
+    n_batches = math.ceil(len(prompts) / batch_size)
+    print(f"[task2] {desc}: {len(prompts)} blocks in {n_batches} batches "
+          f"(batch={batch_size}, max_new_tokens={max_new}, "
+          f"4bit={load_in_4bit})", flush=True)
+    tok, model = _load_teacher(model_name, load_in_4bit)
+
     replies: list[str] = []
-    for start in range(0, len(prompts), batch_size):
-        batch = prompts[start:start + batch_size]
-        chats = [tok.apply_chat_template(
-            [{"role": "user", "content": p}], tokenize=False,
-            add_generation_prompt=True) for p in batch]
-        enc = tok(chats, return_tensors="pt", padding=True, truncation=True,
-                  max_length=2048).to(model.device)
-        with torch.inference_mode():
-            out = model.generate(
-                **enc, max_new_tokens=max_new, do_sample=temperature > 0,
-                temperature=max(temperature, 1e-5), top_p=0.9,
-                pad_token_id=tok.pad_token_id,
-            )
-        gen = out[:, enc["input_ids"].shape[1]:]
-        replies.extend(tok.batch_decode(gen, skip_special_tokens=True))
+    bar = doc_bar(total=len(prompts), desc=desc, unit=" block", unit_scale=True)
+    try:
+        for start in range(0, len(prompts), batch_size):
+            batch = prompts[start:start + batch_size]
+            chats = [tok.apply_chat_template(
+                [{"role": "user", "content": p}], tokenize=False,
+                add_generation_prompt=True) for p in batch]
+            enc = tok(chats, return_tensors="pt", padding=True, truncation=True,
+                      max_length=2048).to(model.device)
+            with torch.inference_mode():
+                out = model.generate(
+                    **enc, max_new_tokens=max_new, do_sample=temperature > 0,
+                    temperature=max(temperature, 1e-5), top_p=0.9,
+                    pad_token_id=tok.pad_token_id,
+                )
+            gen = out[:, enc["input_ids"].shape[1]:]
+            replies.extend(tok.batch_decode(gen, skip_special_tokens=True))
+            bar.update(len(batch))
+    finally:
+        bar.close()
     return replies
 
 
@@ -342,25 +360,30 @@ def translate_to_hindi(texts: list[str], cfg: dict) -> list[str]:
             pass
 
         out: list[str] = []
-        for start in range(0, len(texts), 8):
-            batch = [t for t in texts[start:start + 8]]
-            if processor is not None:
-                batch = processor.preprocess_batch(batch, src_lang="eng_Latn",
-                                                   tgt_lang=target_lang)
-            enc_kwargs = {"return_tensors": "pt", "padding": True,
-                          "truncation": True, "max_length": 512}
-            try:
-                enc = tok(batch, src_lang="eng_Latn", tgt_lang=target_lang,
-                          **enc_kwargs)
-            except TypeError:
-                enc = tok(batch, **enc_kwargs)
-            enc = enc.to(model.device)
-            with torch.inference_mode():
-                gen = model.generate(**enc, max_length=512, num_beams=5)
-            decoded = tok.batch_decode(gen, skip_special_tokens=True)
-            if processor is not None:
-                decoded = processor.postprocess_batch(decoded, lang=target_lang)
-            out.extend(decoded)
+        bar = doc_bar(total=len(texts), desc="translate hi", unit=" text")
+        try:
+            for start in range(0, len(texts), 8):
+                batch = [t for t in texts[start:start + 8]]
+                if processor is not None:
+                    batch = processor.preprocess_batch(batch, src_lang="eng_Latn",
+                                                       tgt_lang=target_lang)
+                enc_kwargs = {"return_tensors": "pt", "padding": True,
+                              "truncation": True, "max_length": 512}
+                try:
+                    enc = tok(batch, src_lang="eng_Latn", tgt_lang=target_lang,
+                              **enc_kwargs)
+                except TypeError:
+                    enc = tok(batch, **enc_kwargs)
+                enc = enc.to(model.device)
+                with torch.inference_mode():
+                    gen = model.generate(**enc, max_length=512, num_beams=5)
+                decoded = tok.batch_decode(gen, skip_special_tokens=True)
+                if processor is not None:
+                    decoded = processor.postprocess_batch(decoded, lang=target_lang)
+                out.extend(decoded)
+                bar.update(len(batch))
+        finally:
+            bar.close()
         return out
     except Exception as exc:  # pragma: no cover - GPU box only
         print(f"[task2] WARNING: translation skipped ({type(exc).__name__}: {exc})")
@@ -452,19 +475,32 @@ def build(config: dict, limit: int | None = None, dry_run: bool = False,
     rejected = Counter()
     if todo:
         prompts = [TEACHER_TASK2_PROMPT + "\n\nSOURCE:\n" + b["text"] for b in todo]
-        replies = run_teacher(prompts, config)
+        replies = run_teacher(prompts, config, desc="teacher")
+        retry_jobs: list[tuple[dict, str]] = []
         for block, prompt, reply in zip(todo, prompts, replies):
             task2_row, c1_rows, units = _accept(block, reply, config, rejected)
             if task2_row is None:
                 # Any rejected reply (parse/dose/too-short) gets exactly one retry.
-                retry = run_teacher([prompt], config)[0]
-                task2_row, c1_rows, units = _accept(block, retry, config, rejected)
-            if task2_row is None:
+                retry_jobs.append((block, prompt))
                 continue
             # persisted in the partial file so a resumed run keeps C1 + gold units
             task2_row["_c1"] = c1_rows
             task2_row["_units"] = units
             partial.add(task2_row)
+
+        if retry_jobs:
+            # One batched second pass instead of a generate() call per rejection:
+            # a 15% rejection rate used to serialise ~350 single-prompt calls.
+            retry_replies = run_teacher(
+                [prompt for _, prompt in retry_jobs], config,
+                desc="teacher retry")
+            for (block, _prompt), reply in zip(retry_jobs, retry_replies):
+                task2_row, c1_rows, units = _accept(block, reply, config, rejected)
+                if task2_row is None:
+                    continue
+                task2_row["_c1"] = c1_rows
+                task2_row["_units"] = units
+                partial.add(task2_row)
 
     accepted = partial.rows
     assert accepted, "teacher produced no accepted pairs — inspect the rejected counts"

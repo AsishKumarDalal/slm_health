@@ -266,3 +266,13 @@
 - `cpt_prep` now deletes per-shard `.partial` files after the streaming split
   succeeds (only for >200k rows, so small tests keep them). Without this the
   real CPT corpus was stored twice (~2 GB wasted on a 20 GB volume).
+
+## Progress 2026-12-03 (data_task2 teacher visibility)
+- `prep_task2.run_teacher` had no progress bar: after the 7B teacher finished
+  loading, the process sat silently for hours while generating. It now uses the
+  shared `doc_bar` (`tqdm.auto`, same style as `cpt shards`) counting blocks,
+  prints a `teacher: N blocks in B batches` line before the model load, and
+  wraps the bar in try/finally. `translate_to_hindi` got the same bar.
+- Teacher retries are now one batched second pass instead of a `generate()`
+  per rejected block (the smoke rejection rate was ~15%, i.e. hundreds of
+  serialised single-prompt calls). All retries keep the same "one retry" rule.
