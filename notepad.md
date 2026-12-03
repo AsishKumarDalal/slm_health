@@ -311,3 +311,17 @@
   `translate_to_hindi` deletes the translator and frees VRAM in a `finally`;
   `pipeline.data_task2` releases the teacher in a `finally` so an exception
   cannot leave the 7B model resident before SFT training.
+
+## Fix 2026-12-03 (data_mix: broken torchvision leaked via timm)
+- `data_mix` failed importing `sentence_transformers`: it eagerly imports
+  `transformers.TimmWrapperConfig`, whose module does `from timm.data import ...`
+  whenever `is_timm_available()` is true, and timm imports the ABI-broken
+  torchvision (`operator torchvision::nms does not exist`).
+- `compat.disable_broken_torchvision()` now hides **both** torchvision and timm
+  (`is_torchvision_available` / `is_timm_available` forced false, `_find_spec`
+  returns None) so the text-only Transformer import path stays clean.
+- Optional embeddings are non-fatal: `build_task1_mix.default_embed_fn`,
+  `contamination_check._embeddings` and `metrics.semantic_similarities` catch any
+  load error and degrade to exact/fuzzy checks instead of killing the phase.
+- Regression test imports `TimmWrapperConfig` in a subprocess with a shadow
+  torchvision that raises the Kaggle ABI error.

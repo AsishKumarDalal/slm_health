@@ -62,16 +62,21 @@ def semantic_similarities(preds: Sequence[str], refs: Sequence[str],
     """Cosine similarity via sentence-transformers (GPU box only)."""
     if len(preds) != len(refs):
         raise ValueError("preds and refs must have the same length")
+    from .compat import disable_broken_torchvision
+
+    disable_broken_torchvision()
     try:
         from sentence_transformers import SentenceTransformer  # lazy, heavy
-    except ImportError as exc:  # pragma: no cover - depends on machine
+
+        model = SentenceTransformer(model_name)
+    except Exception as exc:  # pragma: no cover - depends on machine
         raise RuntimeError(
             "semantic scoring needs sentence-transformers; install it on the GPU box "
-            "(pip install sentence-transformers) or use fuzzy/exact matching."
+            "(pip install sentence-transformers) or use fuzzy/exact matching. "
+            f"Underlying error: {type(exc).__name__}: {exc}"
         ) from exc
     import numpy as np
 
-    model = SentenceTransformer(model_name)
     a = model.encode(list(preds), normalize_embeddings=True)
     b = model.encode(list(refs), normalize_embeddings=True)
     return [float(x) for x in np.sum(a * b, axis=1)]

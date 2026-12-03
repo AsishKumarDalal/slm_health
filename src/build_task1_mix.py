@@ -167,12 +167,24 @@ def blocking_filter(rows: list[dict], test_items: list[dict],
 
 
 def default_embed_fn():
-    """all-MiniLM-L6-v2 when installed; None on the dev box (exact check still runs)."""
+    """all-MiniLM-L6-v2 when installed; None on the dev box (exact check still runs).
+
+    sentence-transformers pulls ``transformers.TimmWrapperConfig``, which imports
+    timm/torchvision. On the Kaggle image torchvision is ABI-broken, so hide it
+    (and timm) first; any other load failure is non-fatal too, since the exact
+    duplicate check still runs without embeddings.
+    """
+    from src.slm_health.compat import disable_broken_torchvision
+
+    disable_broken_torchvision()
     try:
         from sentence_transformers import SentenceTransformer
-    except ImportError:
+
+        model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+    except Exception as exc:  # optional dependency: never fail the phase
+        print(f"[mix] sentence-transformers unavailable ({type(exc).__name__}: "
+              f"{exc}) — exact-duplicate blocking only")
         return None
-    model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
 
     def embed(texts: list[str]) -> list[list[float]]:
         return [list(map(float, v)) for v in model.encode(texts, normalize_embeddings=True)]

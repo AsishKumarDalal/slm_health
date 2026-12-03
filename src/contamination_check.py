@@ -205,11 +205,17 @@ def _contexts(rows: list[dict]) -> list[str]:
 
 
 def _embeddings():
+    from src.slm_health.compat import disable_broken_torchvision
+
+    disable_broken_torchvision()
     try:
         from sentence_transformers import SentenceTransformer
-    except ImportError:
+
+        model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+    except Exception as exc:  # optional: fall back to lexical overlap
+        print(f"[contamination] sentence-transformers unavailable "
+              f"({type(exc).__name__}: {exc}); exact/fuzzy checks only")
         return None
-    model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
 
     def embed(texts: list[str]) -> list[list[float]]:
         return [list(map(float, v)) for v in model.encode(texts, normalize_embeddings=True)]
