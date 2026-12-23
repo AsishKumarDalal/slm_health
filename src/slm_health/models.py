@@ -55,6 +55,52 @@ def resolve_base_model(cfg_or_name: dict | str,
     return name
 
 
+def apply_qlora(model, lora_cfg: dict | None = None, *,
+                gradient_checkpointing: bool = True):
+    """Prepare a 4-bit base model and attach one LoRA adapter.
+
+    Also fixes the frozen-embedding / gradient-checkpointing trap: with a
+    4-bit base the inputs to checkpointed blocks do not require grad, so the
+    loss can have no ``grad_fn`` ("element 0 of tensors does not require grad
+    and does not have a grad_fn"). We enable input requires-grad on the
+    PEFT-wrapped model, use non-reentrant checkpointing and disable
+    ``use_cache`` (which is incompatible with checkpointing).
+    """
+    from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+
+    lcfg = lora_cfg or {}
+    r = int(lcfg.get("r", 16))
+    try:
+        model = prepare_model_for_kbit_training(
+            model, use_gradient_checkpointing=gradient_checkpointing,
+            gradient_checkpointing_kwargs={"use_reentrant": False})
+    except TypeError:  # older peft without gradient_checkpointing_kwargs
+        model = prepare_model_for_kbit_training(
+            model, use_gradient_checkpointing=gradient_checkpointing)
+    if hasattr(model, "config"):
+        model.config.use_cache = False
+    model = get_peft_model(model, LoraConfig(
+        r=r,
+        lora_alpha=int(lcfg.get("alpha", 2 * r)),
+        lora_dropout=float(lcfg.get("dropout", 0.05)),
+        target_modules=lcfg.get("target_modules", "all-linear"),
+        bias="none",
+        task_type="CAUSAL_LM",
+    ))
+    if hasattr(model, "config"):
+        model.config.use_cache = False
+    # Must be called on the PEFT-wrapped model: the base embeddings are frozen.
+    if hasattr(model, "enable_input_require_grads"):
+        model.enable_input_require_grads()
+    else:  # older transformers/peft fallback
+        def _require_grad(_module, _inputs, output):
+            target = output[0] if isinstance(output, tuple) else output
+            target.requires_grad_(True)
+
+        model.get_input_embeddings().register_forward_hook(_require_grad)
+    return model
+
+
 def _torch_dtype(compute: str):
     import torch
 

@@ -366,3 +366,19 @@
   both task evals, safety, confidence, efficiency, publish (merge + model card)
   and demo. Changing only code keeps the pipeline config hash unchanged, so
   done data phases stay DONE when CPT was skipped.
+
+## Fix 2026-12-23 (SFT backward crash: loss has no grad_fn)
+- On Colab, SFT failed in the first `backward()` with "element 0 of tensors
+  does not require grad and does not have a grad_fn" (plus torch checkpoint
+  warning "None of the inputs have requires_grad=True"). Cause: 4-bit QLoRA
+  freezes the embeddings, so with reentrant gradient checkpointing the
+  checkpointed decoder blocks get inputs without requires_grad and torch drops
+  all gradients. `cpt_train` already used non-reentrant checkpointing, but
+  `train.py` did not enable input grads and passed no checkpointing kwargs.
+- New shared `models.apply_qlora(model, lora_cfg, gradient_checkpointing=)`
+  (used by both SFT and CPT): `prepare_model_for_kbit_training` with
+  `use_reentrant=False`, disables `use_cache`, attaches the LoRA adapter, and
+  calls `enable_input_require_grads()` on the PEFT-wrapped model (with a
+  forward-hook fallback). `train.py` also sets `gradient_checkpointing_kwargs=
+  {"use_reentrant": False}` in TrainingArguments.
+- Test covers the helper with a fake peft (both native and hook fallback).

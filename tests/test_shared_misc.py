@@ -156,3 +156,67 @@ def test_resolve_base_model_leaves_hf_repo_ids_unchanged():
         "Qwen/Qwen2.5-1.5B-Instruct"
     assert models.resolve_base_model("Qwen/Qwen2.5-1.5B-Instruct") == \
         "Qwen/Qwen2.5-1.5B-Instruct"
+
+
+def test_apply_qlora_enables_input_grads_and_nonreentrant_checkpointing(monkeypatch):
+    import sys
+    import types
+
+    calls = {}
+
+    class FakeConfig:
+        use_cache = True
+
+    class FakeEmbeddings:
+        def __init__(self):
+            self.hooks = []
+
+        def register_forward_hook(self, fn):
+            self.hooks.append(fn)
+
+    class FakeModel:
+        def __init__(self):
+            self.config = FakeConfig()
+            self.emb = FakeEmbeddings()
+
+        def get_input_embeddings(self):
+            return self.emb
+
+    class FakePeftModel(FakeModel):
+        def __init__(self, base):
+            super().__init__()
+            self.base = base
+            self.enabled = 0
+
+        def enable_input_require_grads(self):
+            self.enabled += 1
+
+    def fake_prep(model, **kwargs):
+        calls["prep"] = kwargs
+        return model
+
+    def fake_get_peft(model, lora_cfg):
+        calls["lora"] = lora_cfg
+        return FakePeftModel(model)
+
+    peft = types.ModuleType("peft")
+    peft.prepare_model_for_kbit_training = fake_prep
+    peft.get_peft_model = fake_get_peft
+    peft.LoraConfig = lambda **kw: types.SimpleNamespace(**kw)
+    monkeypatch.setitem(sys.modules, "peft", peft)
+
+    out = models.apply_qlora(FakeModel(), {"r": 8, "alpha": 16})
+    assert isinstance(out, FakePeftModel)
+    assert out.enabled == 1
+    assert out.config.use_cache is False
+    assert calls["prep"]["use_gradient_checkpointing"] is True
+    assert calls["prep"]["gradient_checkpointing_kwargs"] == {"use_reentrant": False}
+    assert calls["lora"].r == 8 and calls["lora"].lora_alpha == 16
+
+    # fallback hook when the PEFT wrapper has no enable_input_require_grads()
+    class LegacyPeftModel(FakeModel):
+        pass
+
+    peft.get_peft_model = lambda model, lora_cfg: LegacyPeftModel()
+    legacy = models.apply_qlora(FakeModel(), {"r": 4})
+    assert len(legacy.emb.hooks) == 1

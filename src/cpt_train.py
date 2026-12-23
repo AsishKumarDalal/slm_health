@@ -23,8 +23,8 @@ from src.slm_health.data_utils import (
 )
 from src.slm_health.distributed import local_rank, run_on_all_gpus, visible_gpu_count
 from src.slm_health.models import (
-    load_model, load_tokenizer, merge_adapter_to_fp16, resolve_base_model,
-    validate_causal_lm_dir,
+    apply_qlora, load_model, load_tokenizer, merge_adapter_to_fp16,
+    resolve_base_model, validate_causal_lm_dir,
 )
 from src.slm_health.push import preflight_hf, push_folder, push_model_repo
 from src.slm_health.training import (
@@ -130,7 +130,6 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
 
     disable_broken_torchvision()
     import torch
-    from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
     from transformers import Trainer, TrainingArguments
 
     tcfg = cfg["training"]
@@ -168,15 +167,7 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         double_quant=bool(qcfg.get("double_quant", True)),
         compute=str(qcfg.get("compute", "fp16")), device_map=device_map)
     grad_ckpt = bool(tcfg.get("gradient_checkpointing", True))
-    model = prepare_model_for_kbit_training(
-        model, use_gradient_checkpointing=grad_ckpt)
-    model.config.use_cache = False
-    model = get_peft_model(model, LoraConfig(
-        r=int(lcfg.get("r", 32)), lora_alpha=int(lcfg.get("alpha", 64)),
-        lora_dropout=float(lcfg.get("dropout", 0.05)),
-        target_modules=lcfg.get("target_modules", "all-linear"),
-        bias="none", task_type="CAUSAL_LM",
-    ))
+    model = apply_qlora(model, lcfg, gradient_checkpointing=grad_ckpt)
     model.print_trainable_parameters()
 
     pushes: list[str] = []
