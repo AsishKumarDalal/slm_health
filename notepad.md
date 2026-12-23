@@ -338,3 +338,16 @@
   one `step/total_steps` bar on rank 0 via `doc_bar` (pass `"sft"` / `"cpt"`).
 - `tqdm` stays in `requirements.txt` only because `transformers` itself still
   requires it; no project code imports it.
+
+## Progress 2026-12-23 (reusable Kaggle/Colab/local secret loader)
+- New `src/slm_health/secret_store.py`: `get_secret(name, required=, default=,
+  env_vars=)` checks env vars first, then the platform store — Kaggle
+  (`kaggle_secrets.UserSecretsClient.get_secret`) or Colab
+  (`google.colab.userdata.get`) — detected via `detect_environment()`.
+  Platform packages are imported lazily; no token is logged. `name` may be a
+  tuple to try aliases in order (e.g. `("gh_token", "GH_TOKEN")`).
+- `hf_auth.load_hf_token()` now delegates to `secret_store.get_secret("HF_TOKEN",
+  env_vars=("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"))` then falls back to the
+  `huggingface-cli` cache, so HF tokens work on Kaggle, Colab and locally.
+- Tests: `tests/test_secret_store.py` covers env override, Kaggle, Colab,
+  missing/default/required and hf_auth delegation.
