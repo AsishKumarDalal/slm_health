@@ -19,7 +19,9 @@ import datetime as dt
 from pathlib import Path
 
 from src.slm_health.data_utils import load_yaml, read_json, write_json
-from src.slm_health.models import load_model, load_tokenizer, merge_adapter_to_fp16
+from src.slm_health.models import (
+    load_model, load_tokenizer, merge_adapter_to_fp16, resolve_base_model,
+)
 from src.slm_health.push import preflight_hf, push_folder
 from src.slm_health.validators import dose_integrity
 from src.slm_health.prompts import task1_messages, task2_messages
@@ -182,7 +184,7 @@ def run(cfg: dict, no_hf: bool = False, dry_run: bool = False) -> dict:
     pcfg = cfg.get("pipeline", {})
     merged_repo = pcfg.get("HF_REPO_model", "you/slm-health")
     adapter_repo = pcfg.get("HF_REPO_ADAPTERS", "you/slm-health-adapter")
-    base = cfg["base_model"]
+    base = resolve_base_model(cfg)
     ablation_path = RESULTS / "cpt_ablation.md"
     ablation = ablation_path.read_text(encoding="utf-8") if ablation_path.exists() else None
 

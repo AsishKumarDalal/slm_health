@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 from src.slm_health.data_utils import load_yaml
+from src.slm_health.models import resolve_base_model
 from src.slm_health.phases import Phase, hash_config, run_phases
 from src.slm_health.push import preflight_hf
 
@@ -61,8 +62,7 @@ def build_phases(cfg: dict, cfg_path: str, no_hf: bool, api) -> list[Phase]:
               min_chars=int(data_cfg.get("min_chars", 200)),
               seed=int(cfg.get("training", {}).get("seed", 42)),
               max_shards=p["max_shards"], split=split,
-              tokenizer_name=str(cfg.get("base_model",
-                                         "Qwen/Qwen2.5-1.5B-Instruct")))
+              tokenizer_name=resolve_base_model(cfg))
 
     def run_model() -> None:
         from src.cpt_train import train

@@ -351,3 +351,18 @@
   `huggingface-cli` cache, so HF tokens work on Kaggle, Colab and locally.
 - Tests: `tests/test_secret_store.py` covers env override, Kaggle, Colab,
   missing/default/required and hf_auth delegation.
+
+## Progress 2026-12-23 (auto-fallback when CPT dir is missing)
+- SFT failed on fresh runs because `configs/train_qlora.yaml` has
+  `base_model: models/slm_med` (CPT output) and transformers resolved the
+  missing local folder as an HF repo id → 404. No config edit was needed.
+- New `slm_health.models.resolve_base_model(cfg_or_name)`: returns the local
+  folder when it is a valid model dir (config.json + weights); if it is a
+  local-looking path (starts with `models/`, `./`, `/`, ...) that is
+  missing/incomplete, falls back to `cfg["base_model_fallback"]` or
+  `Qwen/Qwen2.5-1.5B-Instruct`; HF repo ids pass through unchanged.
+- Wired into SFT (`train.py` records the resolved `base_model` in
+  `results/train_log.json`), CPT (`cpt_train`, `cpt_pipeline` tokenizer),
+  both task evals, safety, confidence, efficiency, publish (merge + model card)
+  and demo. Changing only code keeps the pipeline config hash unchanged, so
+  done data phases stay DONE when CPT was skipped.

@@ -129,3 +129,30 @@ def test_validate_causal_lm_dir_rejects_adapter_and_missing_weights(tmp_path):
     empty = _write_model_dir(tmp_path / "empty", weights=False)
     with pytest.raises(ValueError, match="no model weights"):
         models.validate_causal_lm_dir(str(empty))
+
+
+def test_resolve_base_model_uses_existing_local_cpt_dir(tmp_path, monkeypatch):
+    _write_model_dir(tmp_path / "models" / "slm_med")
+    monkeypatch.chdir(tmp_path)
+    assert models.resolve_base_model({"base_model": "models/slm_med"}) == "models/slm_med"
+
+
+def test_resolve_base_model_falls_back_when_cpt_dir_missing(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    out = models.resolve_base_model({"base_model": "models/slm_med"})
+    assert out == "Qwen/Qwen2.5-1.5B-Instruct"
+    # an incomplete folder (no weights) also falls back
+    (tmp_path / "models" / "slm_med").mkdir(parents=True)
+    (tmp_path / "models" / "slm_med" / "config.json").write_text("{}")
+    assert models.resolve_base_model({"base_model": "models/slm_med"}) == \
+        "Qwen/Qwen2.5-1.5B-Instruct"
+    # configurable per-config fallback
+    cfg = {"base_model": "models/slm_med", "base_model_fallback": "org/other"}
+    assert models.resolve_base_model(cfg) == "org/other"
+
+
+def test_resolve_base_model_leaves_hf_repo_ids_unchanged():
+    assert models.resolve_base_model({"base_model": "Qwen/Qwen2.5-1.5B-Instruct"}) == \
+        "Qwen/Qwen2.5-1.5B-Instruct"
+    assert models.resolve_base_model("Qwen/Qwen2.5-1.5B-Instruct") == \
+        "Qwen/Qwen2.5-1.5B-Instruct"

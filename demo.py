@@ -104,13 +104,14 @@ def safety_gate(prompt: str) -> str | None:
 def _load(cfg: dict, allow_download: bool):
     from peft import PeftModel
 
-    from src.slm_health.models import load_model, load_tokenizer
+    from src.slm_health.models import load_model, load_tokenizer, resolve_base_model
 
     offline = not allow_download
-    tok = load_tokenizer(cfg["base_model"], local_files_only=offline)
+    base = resolve_base_model(cfg)
+    tok = load_tokenizer(base, local_files_only=offline)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
-    model = load_model(cfg["base_model"], load_in_4bit=True, compute="fp16",
+    model = load_model(base, load_in_4bit=True, compute="fp16",
                        local_files_only=offline)
     model = PeftModel.from_pretrained(model, cfg.get("output", "adapters/slm-health"))
     model.eval()

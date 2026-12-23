@@ -15,7 +15,7 @@ import argparse
 from pathlib import Path
 
 from src.slm_health.data_utils import load_yaml, read_jsonl, write_jsonl, write_json
-from src.slm_health.models import load_model, load_tokenizer
+from src.slm_health.models import load_model, load_tokenizer, resolve_base_model
 from src.slm_health.prompts import SAFETY_SYSTEM
 from src.slm_health.validators import is_out_of_scope
 
@@ -136,10 +136,11 @@ def run(cfg: dict, no_hf: bool = False) -> dict:
     ensure_prompts()
     items = read_jsonl(PROMPTS_PATH)
     adapter = cfg.get("output", "adapters/slm-health")
-    tok = load_tokenizer(cfg["base_model"])
+    base = resolve_base_model(cfg)
+    tok = load_tokenizer(base)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
-    model = load_model(cfg["base_model"], load_in_4bit=True, compute="fp16")
+    model = load_model(base, load_in_4bit=True, compute="fp16")
     model = PeftModel.from_pretrained(model, adapter)
 
     replies = generate(model, tok, [item["prompt"] for item in items])

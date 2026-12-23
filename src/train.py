@@ -28,7 +28,9 @@ from src.slm_health.data_utils import (
     load_yaml, read_jsonl, safe_num_workers, write_json,
 )
 from src.slm_health.distributed import local_rank, run_on_all_gpus, visible_gpu_count
-from src.slm_health.models import load_model, load_tokenizer, merge_adapter_to_fp16
+from src.slm_health.models import (
+    load_model, load_tokenizer, merge_adapter_to_fp16, resolve_base_model,
+)
 from src.slm_health.push import preflight_hf, push_folder
 from src.slm_health.training import (
     adjusted_grad_accum, effective_batch, library_versions, make_hour_callback,
@@ -114,7 +116,7 @@ def train_log_payload(**kw) -> dict:
         "train_loss", "val_loss", "test_loss", "val_loss_task1", "val_loss_task2",
         "test_loss_task1", "test_loss_task2", "epochs", "steps", "effective_batch",
         "n_gpus", "peak_vram_gb", "tokens_per_sec", "clean_repo", "hf_repos",
-        "hours_trained", "push_seconds",
+        "hours_trained", "push_seconds", "base_model",
     ]
     payload = {k: kw.get(k) for k in keys}
     payload["mix"] = kw.get("mix", {})
@@ -143,7 +145,7 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     tcfg = cfg.get("training", {})
     lcfg = cfg.get("lora", {})
     pcfg = cfg.get("pipeline", {})
-    base_name = cfg["base_model"]
+    base_name = resolve_base_model(cfg)
     seed = int(tcfg.get("seed", 42))
     n_gpus = max(1, visible_gpu_count())
     per_device = int(tcfg.get("per_device_batch", 2))
@@ -299,6 +301,7 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
                   if r] if api else [],
         mix=mix_stats, library_versions=library_versions(),
         hours_trained=round(hours, 3), push_seconds=push_seconds,
+        base_model=base_name,
     )
     if trainer.is_world_process_zero():
         write_json("results/train_log.json", payload)

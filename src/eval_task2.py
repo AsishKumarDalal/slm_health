@@ -18,7 +18,7 @@ from pathlib import Path
 
 from src.slm_health.data_utils import load_yaml, read_jsonl, write_json
 from src.slm_health.metrics import omission_rate, readability
-from src.slm_health.models import load_model, load_tokenizer
+from src.slm_health.models import load_model, load_tokenizer, resolve_base_model
 from src.slm_health.prompts import task2_messages
 from src.slm_health.validators import dose_integrity, dose_tokens
 
@@ -164,7 +164,7 @@ def evaluate(cfg: dict, no_hf: bool = False) -> dict:
     from peft import PeftModel
 
     adapter = cfg.get("output", "adapters/slm-health")
-    base = cfg["base_model"]
+    base = resolve_base_model(cfg)
     tok = load_tokenizer(base)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token

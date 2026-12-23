@@ -6,9 +6,53 @@ import this module (and the scripts that use it) without torch installed.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from .compat import disable_broken_torchvision
+
+DEFAULT_BASE_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
+_LOCAL_MODEL_ROOTS = frozenset({"models", "adapters", "merged_model", "runs", "data"})
+
+
+def _is_model_dir(path: Path) -> bool:
+    """True when ``path`` is a local HF folder with config + weights."""
+    if not path.is_dir() or not (path / "config.json").is_file():
+        return False
+    weights = ("model.safetensors", "model.safetensors.index.json",
+               "pytorch_model.bin", "pytorch_model.bin.index.json")
+    return any((path / name).is_file() for name in weights)
+
+
+def _looks_like_local_path(name: str) -> bool:
+    if name.startswith((".", "/", "~")):
+        return True
+    first = name.replace("\\", "/").split("/", 1)[0]
+    return first in _LOCAL_MODEL_ROOTS
+
+
+def resolve_base_model(cfg_or_name: dict | str,
+                       fallback: str | None = None) -> str:
+    """Resolve ``base_model``, falling back to Qwen when the CPT dir is absent.
+
+    - Existing local model folder (e.g. ``models/slm_med`` from CPT) → use it.
+    - Local-looking path that is missing or incomplete (CPT not run) → fall
+      back to ``cfg["base_model_fallback"]`` or ``Qwen/Qwen2.5-1.5B-Instruct``.
+    - Hugging Face repo id → unchanged.
+    """
+    cfg = cfg_or_name if isinstance(cfg_or_name, dict) else {}
+    if cfg:
+        name = str(cfg.get("base_model") or DEFAULT_BASE_MODEL)
+    else:
+        name = str(cfg_or_name)
+    fallback = fallback or str(cfg.get("base_model_fallback") or DEFAULT_BASE_MODEL)
+    if _is_model_dir(Path(name).expanduser()):
+        return name
+    if _looks_like_local_path(name):
+        print(f"[models] local base model {name!r} not found/incomplete — "
+              f"using {fallback!r}", flush=True)
+        return fallback
+    return name
 
 
 def _torch_dtype(compute: str):

@@ -23,7 +23,8 @@ from src.slm_health.data_utils import (
 )
 from src.slm_health.distributed import local_rank, run_on_all_gpus, visible_gpu_count
 from src.slm_health.models import (
-    load_model, load_tokenizer, merge_adapter_to_fp16, validate_causal_lm_dir,
+    load_model, load_tokenizer, merge_adapter_to_fp16, resolve_base_model,
+    validate_causal_lm_dir,
 )
 from src.slm_health.push import preflight_hf, push_folder, push_model_repo
 from src.slm_health.training import (
@@ -134,7 +135,7 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
 
     tcfg = cfg["training"]
     lcfg = cfg.get("lora", {})
-    base_name = cfg["base_model"]
+    base_name = resolve_base_model(cfg)
     seed = int(tcfg.get("seed", 42))
     n_gpus = max(1, visible_gpu_count())
     per_device = int(tcfg.get("per_device_batch", 4))

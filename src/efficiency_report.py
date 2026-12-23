@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 from src.slm_health.data_utils import load_yaml, read_jsonl, write_json
-from src.slm_health.models import load_model, load_tokenizer
+from src.slm_health.models import load_model, load_tokenizer, resolve_base_model
 from src.slm_health.prompts import task1_messages
 
 
@@ -126,10 +126,11 @@ def _measure_gpu(cfg: dict) -> dict:
     import torch
     from peft import PeftModel
 
-    tok = load_tokenizer(cfg["base_model"])
+    base = resolve_base_model(cfg)
+    tok = load_tokenizer(base)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
-    model = load_model(cfg["base_model"], load_in_4bit=True, compute="fp16")
+    model = load_model(base, load_in_4bit=True, compute="fp16")
     model = PeftModel.from_pretrained(model, cfg.get("output", "adapters/slm-health"))
     model.eval()
 
@@ -190,8 +191,9 @@ def run(cfg: dict, no_hf: bool = False) -> dict:
 def _measure_cpu(cfg: dict) -> dict:  # pragma: no cover - GPU box only
     import torch
 
-    tok = load_tokenizer(cfg["base_model"])
-    model = load_model(cfg["base_model"], load_in_4bit=False, compute="fp16",
+    base = resolve_base_model(cfg)
+    tok = load_tokenizer(base)
+    model = load_model(base, load_in_4bit=False, compute="fp16",
                        device_map="cpu")
     model.eval()
     prompt = tok.apply_chat_template(task1_messages("Take 1 tablet.", "OD"),

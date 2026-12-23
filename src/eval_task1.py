@@ -18,7 +18,7 @@ from src.slm_health.data_utils import load_yaml, read_jsonl, write_json
 from src.slm_health.metrics import (
     exact_match, fuzzy_match, fuzzy_ratio, semantic_similarities,
 )
-from src.slm_health.models import load_model, load_tokenizer
+from src.slm_health.models import load_model, load_tokenizer, resolve_base_model
 from src.slm_health.prompts import task1_messages
 
 BASELINES = {"gpt4_zeroshot": 0.832, "flan_t5_ft": 0.419}
@@ -111,7 +111,7 @@ def evaluate(cfg: dict, no_hf: bool = False) -> dict:
     from peft import PeftModel
 
     adapter = cfg.get("output", "adapters/slm-health")
-    base = cfg["base_model"]
+    base = resolve_base_model(cfg)
     tok = load_tokenizer(base)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
