@@ -339,9 +339,10 @@ def run_teacher(prompts: list[str], cfg: dict,
                 desc: str = "teacher") -> list[str]:
     """Batch-generate with the named open-weight teacher (GPU only).
 
-    Uses the shared ``doc_bar`` (``tqdm.auto``) so the same bar renders in a
-    terminal and as a widget in a notebook. The bar counts *blocks*, not
-    batches, which matches the unit shown by the other data phases.
+    Uses the shared ``doc_bar`` (notebook-safe IPython display bar) so the same
+    bar renders as a widget in a notebook and as plain text in a terminal. The
+    bar counts *blocks*, not batches, which matches the unit shown by the other
+    data phases.
 
     Batches that OOM on a T4 are split in half and retried, so a large
     ``teacher.batch_size`` is safe (it only costs a few extra prefill passes).

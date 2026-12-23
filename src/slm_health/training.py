@@ -102,3 +102,46 @@ def make_hour_callback(max_hours: float, push_every_hours: float, on_push):
             return (self.last_push - self.start) / 3600.0
 
     return HourBudgetCallback()
+
+
+def make_progress_callback(desc: str = "train"):
+    """Step-based training bar via ``slm_health.progress`` (no tqdm/Trainer bar).
+
+    Trainer's own tqdm bar is disabled in the SFT/CPT scripts; this callback
+    draws ``global_step / max_steps`` on rank 0 with the notebook-safe bar.
+    """
+    from .compat import disable_broken_torchvision
+    from .progress import doc_bar
+
+    disable_broken_torchvision()
+    from transformers import TrainerCallback
+
+    class StepProgressCallback(TrainerCallback):
+        def __init__(self):
+            self.bar = None
+
+        def on_train_begin(self, args, state, control, **kwargs):
+            if not getattr(state, "is_world_process_zero", True):
+                return control
+            total = int(state.max_steps) if getattr(state, "max_steps", 0) else None
+            self.bar = doc_bar(total=total, desc=desc, unit=" step")
+            step = int(getattr(state, "global_step", 0) or 0)
+            if step:
+                self.bar.update(step)
+            return control
+
+        def on_step_end(self, args, state, control, **kwargs):
+            if self.bar is not None and getattr(state, "is_world_process_zero", True):
+                step = int(getattr(state, "global_step", 0) or 0)
+                delta = step - self.bar.n
+                if delta > 0:
+                    self.bar.update(delta)
+            return control
+
+        def on_train_end(self, args, state, control, **kwargs):
+            if self.bar is not None:
+                self.bar.close()
+                self.bar = None
+            return control
+
+    return StepProgressCallback()

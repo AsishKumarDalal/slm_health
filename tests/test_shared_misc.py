@@ -38,13 +38,55 @@ def test_preflight_no_hf_short_circuits(capsys):
     assert "HF disabled" in capsys.readouterr().out
 
 
-def test_progress_fallback_without_tqdm():
+def test_progress_bars_without_tqdm(capsys):
+    from pathlib import Path
+
+    source = Path(progress.__file__).read_text(encoding="utf-8")
+    assert "from tqdm" not in source and "import tqdm" not in source
+
     bar = progress.doc_bar([1, 2, 3], total=3, desc="x")
     assert list(bar) == [1, 2, 3]
+    assert bar.n == 3
+
+    manual = progress.doc_bar(total=10, desc="mix")
+    manual.update(4)
+    assert manual.n == 4
+    text = manual._text()
+    assert "mix |" in text and "4/10" in text and "40%" in text
+    manual.close()
+
     hour = progress.hour_budget_bar(11.0)
     hour.update(1.5)
     assert hour.n == 1.5
+    assert "1.50/11.00h" in hour._text()
     hour.close()
+
+    assert list(progress.pbar(range(4))) == [0, 1, 2, 3]
+
+
+def test_progress_notebook_display_path(monkeypatch):
+    events = []
+
+    class FakeHandle:
+        def update(self, obj):
+            events.append(("update", obj.text))
+
+    class FakePretty:
+        def __init__(self, text):
+            self.text = text
+
+    def fake_display(obj, display_id=False):
+        events.append(("display", obj.text, display_id))
+        return FakeHandle()
+
+    monkeypatch.setattr(progress, "_notebook_backend",
+                        lambda: (fake_display, FakePretty))
+    bar = progress.doc_bar(total=4, desc="nb")
+    bar.update(2)
+    bar.close()
+    assert events[0][0] == "display" and events[0][2] is True
+    assert "nb | " in events[0][1] and "0/4" in events[0][1]
+    assert events[-1][0] == "update" and "2/4 50%" in events[-1][1]
 
 
 def test_cache_helpers_import_without_optional_deps():

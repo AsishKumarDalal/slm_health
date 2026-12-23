@@ -325,3 +325,16 @@
   load error and degrade to exact/fuzzy checks instead of killing the phase.
 - Regression test imports `TimmWrapperConfig` in a subprocess with a shadow
   torchvision that raises the Kaggle ABI error.
+
+## Progress 2026-12-23 (notebook-safe progress bars, tqdm removed from our UI)
+- tqdm broke in the notebook environment, so `src/slm_health/progress.py` no
+  longer imports it. `doc_bar`, `hour_budget_bar` and `pbar` now render a
+  single `IPython.display.Pretty` output updated via `display_id=True` inside a
+  Jupyter/Kaggle kernel, with a plain `\r` line fallback for terminals, tests
+  and detached subprocess logs. API kept compatible (`update`, `close`, `n`,
+  iteration, context manager); tested both notebook and plain paths.
+- Trainer's internal tqdm bar is disabled in both SFT and CPT
+  (`disable_tqdm=True`); `slm_health.training.make_progress_callback` draws the
+  one `step/total_steps` bar on rank 0 via `doc_bar` (pass `"sft"` / `"cpt"`).
+- `tqdm` stays in `requirements.txt` only because `transformers` itself still
+  requires it; no project code imports it.

@@ -32,7 +32,7 @@ from src.slm_health.models import load_model, load_tokenizer, merge_adapter_to_f
 from src.slm_health.push import preflight_hf, push_folder
 from src.slm_health.training import (
     adjusted_grad_accum, effective_batch, library_versions, make_hour_callback,
-    warmup_steps_for,
+    make_progress_callback, warmup_steps_for,
 )
 
 
@@ -243,8 +243,9 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
         remove_unused_columns=False,
         dataloader_num_workers=safe_num_workers(),
         ddp_find_unused_parameters=False,
-        # One step-based bar (step/total_steps); rank 1 must not print a second.
-        disable_tqdm=local_rank() != 0,
+        # tqdm's Trainer bar breaks in the notebook; our callback draws the one
+        # step-based bar (step/total_steps) on rank 0 with slm_health.progress.
+        disable_tqdm=True,
         seed=seed,
     )
     try:  # transformers renamed evaluation_strategy -> eval_strategy
@@ -254,7 +255,8 @@ def train(cfg: dict, api=None, no_hf: bool = False) -> dict:
     trainer = Trainer(
         model=model, args=args, train_dataset=ds_train, eval_dataset=val1,
         data_collator=DataCollatorForSeq2Seq(tok, padding=True),
-        callbacks=[make_hour_callback(max_hours, push_every, on_push)],
+        callbacks=[make_hour_callback(max_hours, push_every, on_push),
+                   make_progress_callback("sft")],
     )
     trainer.train()
     hours = (time.monotonic() - start) / 3600.0
